@@ -103,9 +103,22 @@ def run(*args, cache, env_extra=None, timeout=60):
 results = []
 
 
+def _say(text):
+    """print() that cannot die on a character the console codepage lacks.
+
+    A failing check prints its detail, and the detail can be the very character the
+    check exists to find (a non-cp437 literal). On a cp1252 console print() then raised
+    UnicodeEncodeError and the run ended in a traceback about encoding instead of the
+    name of the broken check. Unencodable characters are backslash-escaped, so the red
+    line always reaches the reader. Source stays ASCII: the cp437 guard scans this file.
+    """
+    enc = sys.stdout.encoding or "ascii"
+    print(text.encode(enc, "backslashreplace").decode(enc))
+
+
 def check(name, cond, detail=""):
     results.append((name, bool(cond)))
-    print(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"  - {detail}" if detail and not cond else ""))
+    _say(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"  - {detail}" if detail and not cond else ""))
 
 
 # --- the fixture itself must actually exercise a sparse entry --------------

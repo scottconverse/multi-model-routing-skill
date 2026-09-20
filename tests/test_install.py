@@ -71,6 +71,19 @@ results = []
 skipped = []
 
 
+def _say(text):
+    """print() that cannot die on a character the console codepage lacks.
+
+    A failing check prints its detail, and the detail can be the very character the
+    check exists to find (a non-cp437 literal). On a cp1252 console print() then raised
+    UnicodeEncodeError and the run ended in a traceback about encoding instead of the
+    name of the broken check. Unencodable characters are backslash-escaped, so the red
+    line always reaches the reader. Source stays ASCII: the cp437 guard scans this file.
+    """
+    enc = sys.stdout.encoding or "ascii"
+    print(text.encode(enc, "backslashreplace").decode(enc))
+
+
 def check(name, cond, detail=""):
     results.append((name, bool(cond), detail))
     # ASCII only. The em dash that used to sit here is absent from cp437, the
@@ -79,7 +92,7 @@ def check(name, cond, detail=""):
     # to deliver, replacing the name of the broken check with a traceback about
     # character encoding. Same defect install.py was fixed for; it survived
     # here because the guard enforcing the rule read install.py BY NAME.
-    print(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"  - {detail}" if detail and not cond else ""))
+    _say(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"  - {detail}" if detail and not cond else ""))
 
 
 # Check names live in one place each, so a skip can never announce a name that
