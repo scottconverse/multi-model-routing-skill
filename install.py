@@ -25,6 +25,15 @@ import sys
 SKILL_NAME = "multi-model-routing"
 SRC = pathlib.Path(__file__).resolve().parent
 
+# Where this skill lives INSIDE its git repository, relative to the repository root.
+# "" means the skill IS the repo (its own checkout). A larger repo that carries the skill
+# in a subdirectory declares that directory here (for example "routing"). The repo-wide
+# guards in tests/test_install.py -- cp437-safe string literals and the PAYLOAD/NOT_SHIPPED
+# roster -- own exactly this subtree and nothing outside it: a change of SCOPE, never of
+# STRENGTH. Declared once, here, because PAYLOAD and NOT_SHIPPED paths are relative to the
+# same directory. Do not list exceptions for files outside the subtree; move the root.
+REPO_SUBTREE = ""
+
 # Files that make up the installed skill. local-notes.md is deliberately absent:
 # it is per-machine and generated from the .example, never shipped.
 PAYLOAD = [

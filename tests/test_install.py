@@ -301,7 +301,54 @@ else:
 # of the name of the broken check. Fourth outing for the by-name habit, after
 # the exec-bit guard, shellcheck and NOT_SHIPPED. Enumerate from the repo, and
 # fall back to PAYLOAD so an installed copy still checks what it shipped.
-py_files = git_run("ls-files", "*.py", cwd=ROOT)
+# One declared root for BOTH repo-wide guards below (cp437 literals, payload drift): install.py's
+# REPO_SUBTREE. git is always asked with cwd=ROOT, so it lists only that subtree.
+sys.path.insert(0, str(ROOT))
+import install as installer  # noqa: E402
+
+
+def why_not_the_repo():
+    """None when ROOT is this repo's own checkout, else the reason it isn't.
+
+    Two separate failure modes, and only checking for the first left the
+    second failing loudly:
+
+    1. NO git. `git ls-files` outside a repository exits 128 with EMPTY
+       stdout. Ignoring the return code turned "git cannot answer" into
+       "nothing is unaccounted for", so the guard printed ok in every
+       installed copy -- exactly where tests/ ships, for users to verify their
+       own install.
+    2. The WRONG git. Installed under a user's own project (`--project`, which
+       install.py documents), git succeeds and enumerates THEIR repo. The
+       guard then failed, naming `references/local-notes.md` -- the file the
+       installer had just created for them on purpose -- as unaccounted for.
+       A false alarm on the verification path is worse than a silent pass.
+
+    So test identity, not availability. This is repo-development machinery; it
+    runs only in the repo.
+    """
+    r = git_run("rev-parse", "--show-toplevel", cwd=ROOT)
+    if r is None:
+        return "git is not installed, so it cannot enumerate the repo"
+    if r.returncode != 0:
+        return "not a git checkout, so git cannot enumerate the repo"
+    top = pathlib.Path(r.stdout.strip()).resolve()
+    # The declared subtree, not the toplevel: install.py says where this skill lives inside
+    # its repository (REPO_SUBTREE), so a merged repo can own just its own directory while an
+    # install under someone else's project still reads as a different repository.
+    owned = (top / installer.REPO_SUBTREE).resolve()
+    if owned != ROOT.resolve():
+        return (f"this is an install inside a different repository ({top}), or REPO_SUBTREE="
+                f"{installer.REPO_SUBTREE!r} does not name where this skill lives in it")
+    return None
+
+
+def git_files(*args):
+    r = git_run("ls-files", *args, cwd=ROOT)
+    return r.stdout.split() if r is not None and r.returncode == 0 else None
+
+scope_reason = why_not_the_repo()
+py_files = git_run("ls-files", "*.py", cwd=ROOT) if scope_reason is None else None
 if py_files is not None and py_files.returncode == 0 and py_files.stdout.split():
     scan = py_files.stdout.split()
 else:
@@ -358,51 +405,12 @@ check(f"string literals are cp437-safe across all {len(scan)} shipped .py files"
 # ship. That is the same drift that left the 0.3.0 and 0.3.1 docs behind the
 # work, one layer down. Every tracked file must be shipped or explicitly
 # excluded — "forgotten" is no longer a state this repo can be in.
-sys.path.insert(0, str(ROOT))
-import install as installer  # noqa: E402
-
 SHIPPED = set(installer.PAYLOAD)
 
 # No extension filter: the guard's set must be the SAME set prune operates on,
 # or the two drift apart and the guard stops meaning anything. Every tracked
 # file is named in one list or the other -- .gitignore, .gitattributes,
 # docs/index.html, docs/.nojekyll and the workflow included.
-def why_not_the_repo():
-    """None when ROOT is this repo's own checkout, else the reason it isn't.
-
-    Two separate failure modes, and only checking for the first left the
-    second failing loudly:
-
-    1. NO git. `git ls-files` outside a repository exits 128 with EMPTY
-       stdout. Ignoring the return code turned "git cannot answer" into
-       "nothing is unaccounted for", so the guard printed ok in every
-       installed copy -- exactly where tests/ ships, for users to verify their
-       own install.
-    2. The WRONG git. Installed under a user's own project (`--project`, which
-       install.py documents), git succeeds and enumerates THEIR repo. The
-       guard then failed, naming `references/local-notes.md` -- the file the
-       installer had just created for them on purpose -- as unaccounted for.
-       A false alarm on the verification path is worse than a silent pass.
-
-    So test identity, not availability. This is repo-development machinery; it
-    runs only in the repo.
-    """
-    r = git_run("rev-parse", "--show-toplevel", cwd=ROOT)
-    if r is None:
-        return "git is not installed, so it cannot enumerate the repo"
-    if r.returncode != 0:
-        return "not a git checkout, so git cannot enumerate the repo"
-    top = pathlib.Path(r.stdout.strip()).resolve()
-    if top != ROOT.resolve():
-        return f"this is an install inside a different repository ({top})"
-    return None
-
-
-def git_files(*args):
-    r = git_run("ls-files", *args, cwd=ROOT)
-    return r.stdout.split() if r is not None and r.returncode == 0 else None
-
-
 # Named once. The skip loop used to repeat these as literals, so renaming a
 # check left the skip announcing a name that existed nowhere -- the by-name
 # habit again, introduced in the very commit that deleted a hardcoded count for
@@ -412,7 +420,7 @@ DRIFT_CHECKS = (
     "a second file in docs/audits/ does not break the guard",
 )
 
-not_the_repo = why_not_the_repo()
+not_the_repo = scope_reason
 tracked = git_files() if not not_the_repo else None
 # Untracked-but-not-ignored files count too. git ls-files sees only what is
 # already staged or committed, so a brand-new reference doc stayed invisible to
