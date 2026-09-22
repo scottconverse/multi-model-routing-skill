@@ -120,12 +120,22 @@ def detect():
 
 
 def install(dest_root, dry_run=False):
+    """Returns (dest, actions, missing). `missing` is every PAYLOAD entry the source lacks.
+
+    A caller that ignores `missing` and reports success anyway is exactly the defect this
+    return value exists to prevent: an installed copy missing scripts/call_local.sh (its own
+    SKILL.md names it 5 times) used to print "MISSING in source, skipped" and still exit 0.
+    PAYLOAD lists what this skill IS; a source tree that cannot supply an entry is not a
+    partial success, it is a broken install, and main() below now refuses to call it one.
+    """
     dest = dest_root / SKILL_NAME
     actions = []
+    missing = []
     for rel in PAYLOAD:
         src = SRC / rel
         if not src.is_file():
             actions.append(f"  MISSING in source, skipped: {rel}")
+            missing.append(rel)
             continue
         tgt = dest / rel
         actions.append(f"  {'would copy' if dry_run else 'copied'}: {rel}")
@@ -174,7 +184,7 @@ def install(dest_root, dry_run=False):
             shutil.copy2(tmpl, notes)
             actions.append("  created local-notes.md from the template")
 
-    return dest, actions
+    return dest, actions, missing
 
 
 # Records whether each uninstall target was actually removed, so the closing
@@ -264,16 +274,26 @@ def main():
                      "install.")
         roots = {n: TARGETS[n] for n in chosen}
 
+    all_missing = []
     for name, root in roots.items():
         if args.uninstall:
             dest, actions = uninstall(root, dry_run=args.list)
         else:
-            dest, actions = install(root, dry_run=args.list)
+            dest, actions, missing = install(root, dry_run=args.list)
+            all_missing += [(name, rel) for rel in missing]
         print(f"\n{name}: {dest}")
         for a in actions:
             print(a)
 
-    if args.list:
+    if all_missing:
+        # A partial install is not success. Fail loudly and name every gap, in every target --
+        # in --list too, because --list exists to catch this before a real install does it
+        # silently.
+        print("\nINSTALL INCOMPLETE: the source tree is missing files this skill ships:")
+        for name, rel in all_missing:
+            print(f"  {name}: {rel}")
+        sys.exit(1)
+    elif args.list:
         print("\n(--list: nothing was changed)")
     elif args.uninstall:
         if any(REMOVED):

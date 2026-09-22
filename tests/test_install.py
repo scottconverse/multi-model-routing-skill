@@ -513,6 +513,34 @@ with tempfile.TemporaryDirectory() as td:
     check("pruning preserves local-notes.md content",
           notes.is_file() and "MY MACHINE FACTS" in notes.read_text(encoding="utf-8"))
 
+# ── a PAYLOAD entry missing from the source tree must fail the install ───────
+# Not hypothetical: a merge candidate that held scripts/call_local.sh back printed
+# "MISSING in source, skipped: scripts/call_local.sh", then "Done.", and exited 0.
+# An install missing the skill's main script -- named 5 times in its own SKILL.md --
+# is not a partial success. Runs a COPY of this repo with one PAYLOAD file deleted,
+# so ROOT itself, which the guard above just proved is complete, is never touched.
+with tempfile.TemporaryDirectory() as td:
+    broken_src = pathlib.Path(td) / "src"
+    shutil.copytree(ROOT, broken_src, ignore=shutil.ignore_patterns("__pycache__", ".git"))
+    (broken_src / "scripts" / "call_local.sh").unlink()
+    broken_install = broken_src / "install.py"
+    target = pathlib.Path(td) / "target"
+    r = subprocess.run([sys.executable, str(broken_install), "--project", str(target)],
+                       capture_output=True, text=True, timeout=180)
+    check("a missing PAYLOAD file fails the install (nonzero exit)", r.returncode != 0,
+          f"exit {r.returncode}")
+    check("the failure names the missing file",
+          "scripts/call_local.sh" in r.stdout and "INSTALL INCOMPLETE" in r.stdout,
+          r.stdout[-300:])
+    check("a failed install never claims Done",
+          "Done." not in r.stdout, r.stdout[-300:])
+    # --list must fail the same way: it exists to catch exactly this before a real install does.
+    target2 = pathlib.Path(td) / "target-list"
+    r2 = subprocess.run([sys.executable, str(broken_install), "--project", str(target2), "--list"],
+                        capture_output=True, text=True, timeout=180)
+    check("--list also fails on a missing PAYLOAD file", r2.returncode != 0, f"exit {r2.returncode}")
+    check("--list still changed nothing even though it failed", not target2.exists())
+
 # ── SKILL.md's frontmatter must respect claude.ai's own upload limits ────────
 # Not hypothetical: the description grew past 1024 chars when OpenCode Zen was
 # added to the trigger list, and the first anyone learned of it was claude.ai's
