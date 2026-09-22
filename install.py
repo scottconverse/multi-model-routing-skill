@@ -41,6 +41,8 @@ PAYLOAD = [
     "README.md",
     "LICENSE",
     "install.py",                      # so an install can remove itself
+    ".claude-plugin/plugin.json",      # marketplace metadata; shipped for the same
+                                       # reason WorkflowWright ships its own copy
     "agents/openai.yaml",              # Codex metadata; harmless in the others
     "docs/MANUAL.md",                  # the human doc belongs WITH the install
     "scripts/call_local.sh",
