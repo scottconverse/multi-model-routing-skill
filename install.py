@@ -41,11 +41,14 @@ PAYLOAD = [
     "tests/test_install.py",
     "tests/test_benchmarks.py",
     "tests/test_codex_models.py",
+    "references/backend-calls.md",
     "references/benchmarks.md",
     "references/codex.md",
     "references/cross-agent.md",
+    "references/discovery-and-model-choice.md",
     "references/local-backends.md",
     "references/local-notes.example.md",
+    "references/routing-lessons.md",
 ]
 
 # Tracked files deliberately NOT shipped, listed so the drift test can tell
