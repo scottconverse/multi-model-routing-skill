@@ -255,7 +255,7 @@ codex exec -m <MODEL> -s read-only --skip-git-repo-check "task"
 - **Get the ID exactly right.** A wrong model ID returns `400 … not supported
   with a ChatGPT account`, which reads like "no access" but means "no such
   model." Don't generalize one rejection into "that tier is unavailable."
-- Use codex review for diffs: it is built for reviews and cheaper than a custom prompt.
+- **`codex review` is purpose-built for reviews** — prefer it over hand-rolling a review prompt through `exec`.
 - **`--output-schema <FILE>`** gives schema-validated JSON instead of prose to
   parse. Use it for batch work.
 - **`--oss --local-provider <ENGINE>`** runs Codex's own agent loop against a
