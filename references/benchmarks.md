@@ -11,8 +11,7 @@ distribute and reproduce with attribution.** No account, no API key, no
 redistribution restriction. Consult it when assigning a model to a tier, when
 an assignment looks wrong, or when an unfamiliar model appears in a roster.
 
-Don't re-derive rankings from a web search — that's how stale numbers get
-laundered into confident prose.
+Use the benchmark script or API rather than a web search for rankings: pages are JavaScript-rendered and numbers go stale.
 
 ### Why this source and not a gated one
 

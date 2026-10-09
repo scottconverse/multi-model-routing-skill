@@ -38,8 +38,23 @@ Claude:
 **No single system reaches every model.** Antigravity is the only route to
 Gemini and GPT-OSS, and a second, separately-billed path to Claude models.
 Codex is the only route to the GPT-5.x fleet. Routing *across* systems is how
-you reach a model your own harness doesn't offer — read
-`references/cross-agent.md` before assuming a model is unavailable.
+you reach a model your own harness doesn't offer. Check
+references/cross-agent.md before concluding a model is unavailable: another system may reach it.
+
+## Files in this skill and when to read them
+
+- `references/local-notes.md`: read at the start of every run, before probing or routing anything.
+- `references/local-notes.example.md`: read only when `references/local-notes.md` does not exist (fresh clone), to copy it into place.
+- `references/discovery-and-model-choice.md`: read when `references/local-notes.md` does not exist (fresh-clone setup), and before picking a model to pull when no installed model fits (rough fit guide).
+- `references/local-backends.md`: read before the first local engine call in a session, and before choosing a local model size against RAM.
+- `references/backend-calls.md`: read before the first OpenCode Zen or Antigravity (`agy`) call in a session, for the exact commands, flags and measured numbers.
+- `references/codex.md`: read before routing any work to Codex (model IDs, `codex review` syntax, `exec` flags).
+- `references/cross-agent.md`: read before concluding a model is unavailable, before using `agy` flags beyond the basic call, and before registering an MCP bridge between agents.
+- `references/benchmarks.md`: read before quoting or comparing any benchmark number, or when you need a measure, flag or CC-BY attribution text beyond the commands shown here.
+- `references/routing-lessons.md`: read only before trying to run Claude Code itself on local weights via `ANTHROPIC_BASE_URL`.
+- `scripts/call_local.sh`: run for every compatible local engine or OpenCode Zen call, including the one-word smoke test.
+- `scripts/benchmarks.sh`: run before any tier assignment or model ranking claim, instead of recalling a ranking.
+- `scripts/codex_models.sh`: run with `--list` before trusting a Codex model slug you have not used recently.
 
 ## Before anything else: read the local notes
 
@@ -49,11 +64,7 @@ that deliberately do NOT belong in this generic file. Every entry carries an
 as-of date — treat anything more than a month old as a hypothesis to verify,
 not a fact.
 
-That file is git-ignored — it describes one machine, so it stays out of
-version control. On a fresh clone it won't exist yet: copy
-`references/local-notes.example.md` to `references/local-notes.md` and fill it
-in as you learn things. If it's missing, say so and carry on; it is not a
-blocker.
+If `references/local-notes.md` does not exist, read `references/discovery-and-model-choice.md` for fresh-clone setup of that file.
 
 ## Routing rule
 
@@ -148,9 +159,7 @@ call path.
 
 ## Discover lazily, prove before claiming
 
-Do NOT run a discovery sweep just because this skill loaded. Probe a backend
-the first time you're about to route real work at it, probe only the backends
-you're considering, and cache the result for the rest of the session.
+Probe a backend only when about to route work to it, and cache the result for the session; a full sweep costs time and spends quota.
 
 | Backend | Probe | Healthy looks like |
 |---|---|---|
@@ -195,8 +204,9 @@ back to OpenAI-format `/v1/chat/completions` if that 404s (older builds).
 It prints the reply on stdout and a `[receipt]` token-usage line on stderr —
 keep that receipt; it backs any claim that the backend did work.
 
-**Read `references/local-backends.md`** for local endpoint requirements,
-selection guidance, model capability checks, and RAM rules. Two things
+Before the first local engine call in a session, read
+`references/local-backends.md` for local endpoint requirements, selection
+guidance, model capability checks, and RAM rules. Two things
 worth knowing up front — **tool support is a property of the model, not the
 server** (a coder-tuned model may have no tool training at all), and
 **embeddings are nearly free** and excellent for deduping or clustering a batch
@@ -209,9 +219,7 @@ before you spend model calls on it.
   not from the word "local." Treat a non-localhost URL exactly like a
   third-party cloud backend and get an explicit OK before sending anything
   sensitive.
-- Reasoning-style local models spend hidden "thinking" tokens before visible
-  output — a small `max_tokens` can return empty text. Always give at least a
-  few hundred; the script defaults to 1024.
+- Use at least a few hundred max_tokens; reasoning models spend hidden tokens first and a small cap returns empty text.
 - **Concurrency: keep local calls to 1–2 at a time.** Local engines serialize
   or thrash under parallel load, especially when requests force model swaps.
 - **Ask a small local model for constrained plain text, NOT JSON schema.**
@@ -223,44 +231,21 @@ before you spend model calls on it.
   yourself, or route to a tier that handles schemas well — `agy
   --json-schema` or `codex --output-schema`.
 
-### OpenCode Zen — free cloud, same script
+### OpenCode Zen: free cloud, no key, no account
 
-The bundled script reaches it too; it is an OpenAI-dialect endpoint, so state
-the dialect rather than letting `auto` probe:
-
-```bash
-CALL_LOCAL_DIALECT=openai scripts/call_local.sh \
-  https://opencode.ai/zen deepseek-v4-flash-free "your prompt" 1024
-```
-
-- **No API key and no account.** `GET /v1/models` lists 61 models; the ones
-  ending `-free` cost nothing. *Verified 2026-08-09 from this machine:* a
-  one-word reply in **9.1 s**, `[receipt] in=88 out=21`, no credentials sent.
-- **State the dialect.** `auto` probes `/v1/messages` first and Zen serves that
-  path only for paid Claude models, answering 401/400 for free ones — a 400 is
-  usually a genuine bad request, so the fallback deliberately does not retry on
-  it. `CALL_LOCAL_DIALECT=openai` skips the wrong guess entirely.
-- **Use it when no local model fits and the work is not sensitive.** It is free,
-  so it beats spending ChatGPT or Claude quota. On the open benchmark data
-  `deepseek-v4-flash-free` scores **152.53**, above `gpt-5.4-mini` at 148.91 —
-  a paid tier further down this ladder. Check with `scripts/benchmarks.sh`
-  rather than trusting that number's freshness.
-- **Anonymous means unaccountable.** No key means no terms tied to the owner
-  and no controllable quota. Fine for ordinary work; for secrets, credentials
-  or private client code, stay local.
+Use it when no local model fits and the work is not sensitive. Before the first OpenCode Zen call in a session, read `references/backend-calls.md` (exact command, dialect setting, verified numbers).
 
 ### Codex CLI
+
+Before routing work to Codex, read `references/codex.md`.
 
 ```bash
 codex exec -m <MODEL> -s read-only --skip-git-repo-check "task"
 ```
 
-**Read `references/codex.md` before routing work here.** It holds the model
-capability table, two cost traps that reverse the obvious choice, the
-discovery rules, and the rest of the CLI surface.
-
-- **Choosing the model is YOUR call, made on capability — not a quota question
-  you put to the user.** These models have distinct, published strengths:
+- **Capability decides which models CAN do the task; among the capable models,
+  quota and cost decide which one to use.** The choice is yours, not a question
+  for the user. These models have distinct, published strengths:
   bulk grunt work → `gpt-5.6-luna` (or `gpt-5.4-mini` when the batch has images
   or long inputs); fast interactive code edits → `gpt-5.3-codex-spark`; review,
   audits and long agentic runs → `gpt-5.6-sol`. Ask the user only if a call
@@ -270,8 +255,7 @@ discovery rules, and the rest of the CLI surface.
 - **Get the ID exactly right.** A wrong model ID returns `400 … not supported
   with a ChatGPT account`, which reads like "no access" but means "no such
   model." Don't generalize one rejection into "that tier is unavailable."
-- **`codex review` is purpose-built for reviews** — prefer it over hand-rolling
-  a review prompt through `exec`.
+- **`codex review` is purpose-built for reviews** — prefer it over hand-rolling a review prompt through `exec`.
 - **`--output-schema <FILE>`** gives schema-validated JSON instead of prose to
   parse. Use it for batch work.
 - **`--oss --local-provider <ENGINE>`** runs Codex's own agent loop against a
@@ -284,25 +268,11 @@ discovery rules, and the rest of the CLI surface.
 
 ### Antigravity (`agy`)
 
-```bash
-agy -p "task" --model gemini-3.6-flash-low
-agy -p "task" --model <M> --output-format json --json-schema schema.json
-```
-
-**The best structured-batch surface on this machine** — verified 2.1 s for a
-schema-validated classification, with a token receipt in the same JSON.
-`--json-schema` requires `--output-format json`, or it errors.
-
-- `agy models` lists what's available — free, first-class, no equivalent in
-  Codex. Use it instead of guessing.
-- Reaches models nothing else here does: **Gemini** and **GPT-OSS 120B**, plus
-  Claude Sonnet/Opus 4.6 on a **separate meter from Claude quota**.
-- ⚠️ It injects a large system prompt — ~27k input tokens even for a one-line
-  request. Fast and structured, but not cheap per item; for very large batches
-  weigh it against a local model.
-- Details and flags: `references/cross-agent.md`.
+Reaches Gemini and GPT-OSS 120B, plus Claude Sonnet/Opus 4.6 on a separate meter. It injects a large system prompt (about 27k input tokens even for a one-line request), so weigh it against a local model for very large batches. Before the first `agy` call in a session, read `references/backend-calls.md` (commands, structured-output flags, `agy models`); for flags beyond those, read `references/cross-agent.md`.
 
 ### Agents driving agents (MCP)
+
+Before registering an MCP bridge, read `references/cross-agent.md`.
 
 `codex mcp-server` makes Codex an MCP server over stdio, so any MCP client —
 Claude Code, Cowork, Antigravity — can call Codex as a native tool instead of
@@ -344,14 +314,7 @@ dispatch. Review its split before acting on it, same as any local output.
 **You drive local models constantly — that's this whole skill.** Use
 `scripts/call_local.sh`. It works, it's fast, and it produces receipts.
 
-The one thing that does NOT work is *replacing your own inference backend* with
-a local server — running Claude Code itself on local weights via
-`ANTHROPIC_BASE_URL`, rather than calling out to them. That path is
-protocol-compatible (compatible local servers accept every field Claude Code sends) but
-impractical: a large system prompt costs ~42 s of prompt processing per call on
-a small model, and Claude Code makes several calls per turn. Two attempts never
-finished in 5 minutes. Calling local models = yes. Being one = no. Full
-findings in `references/cross-agent.md`.
+Running Claude Code itself on local weights via `ANTHROPIC_BASE_URL` does not work (two attempts never finished in 5 minutes); calling local models is the supported path. Before trying that path, read `references/routing-lessons.md`.
 
 ## Choose the best local model from the selected engine
 
@@ -360,25 +323,20 @@ findings in `references/cross-agent.md`.
 2. **Inventory that engine:** prefer an installed model that fits — zero
    download.
 3. **If nothing installed fits** (vision, stronger coding, longer context):
-   pick the best current open model for the job. **Check Artificial Analysis
-   rather than reasoning from memory** — it scores open-weights models on the
+   pick the best current open model for the job. **Look up model rankings (scripts/benchmarks.sh first) instead of recalling them, because the field moves monthly.** Artificial Analysis scores open-weights models on the
    same indices as proprietary ones, so a local model and the cloud model you'd
    otherwise use are directly comparable. Query it via the OpenRouter MCP
    (`list-benchmarks source=artificial-analysis`, or `list-models` with
    `sort=coding-high-to-low` / `min_coding_index=`); the web page is
    JavaScript-rendered and a plain fetch returns no numbers. Method, caveats
    and rules in `references/benchmarks.md`.
+   Before picking which model to pull, read the rough fit guide in `references/discovery-and-model-choice.md`.
 4. **Respect the hardware:** check available RAM/VRAM before choosing a size.
    A model that barely fits will thrash; prefer a quantization with headroom.
 5. **Confirm before big downloads:** a multi-GB pull writes to the user's
    disk — say what, from where, how big, and get an OK. Small pulls on an
    already-approved plan can proceed.
 6. **Smoke-test after loading** before routing real work at it.
-
-Rough fit guide (verify against current reality): general/summarization →
-mid-size instruct model; code grunt work → a coder-tuned variant; vision → a
-VL model; long-context sweeps → whatever holds the largest stable context on
-this hardware.
 
 ## What counts as grunt work (route local-first)
 

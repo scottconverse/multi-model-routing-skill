@@ -173,8 +173,9 @@ and use the engine's own documented command or API to load a model when needed.
 codex exec --skip-git-repo-check -c model="<MODEL>" -c sandbox_mode="read-only" "task"
 ```
 
-- **Pass the model explicitly, every time.** Pick by quota, not habit. Record
-  which model actually has quota in your notes file.
+- **Pass the model explicitly, every time.** Capability decides which models
+  CAN do the task; among the capable models, quota and cost decide which one
+  to use. Record which model actually has quota in your notes file.
 - **Keep `sandbox_mode="read-only"` for questions and reviews.** Codex's
   default is workspace-write with approval never — it *will* edit files
   without asking if you drop that flag.
