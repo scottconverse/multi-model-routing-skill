@@ -22,29 +22,18 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from bash_for_tests import bash_or_skip  # noqa: E402  (path set just above)
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = (ROOT / "scripts" / "codex_models.sh").as_posix()
 
 
 def find_bash():
-    """Same resolution as test_call_local.py and test_benchmarks.py: on
-    Windows `bash` is the WSL shim, which cannot resolve C:/ paths."""
-    if sys.platform != "win32":
-        return "bash"
-    found = shutil.which("bash")
-    if found and "system32" not in found.lower() and "windowsapps" not in found.lower():
-        return found
-    git = shutil.which("git")
-    if git:
-        cand = pathlib.Path(git).resolve().parent.parent / "bin" / "bash.exe"
-        if cand.is_file():
-            return str(cand)
-    for cand in (r"C:\Program Files\Git\bin\bash.exe",
-                 r"C:\Program Files (x86)\Git\bin\bash.exe"):
-        if pathlib.Path(cand).is_file():
-            return cand
-    print("SKIP: no Git Bash found; codex_models.sh needs a POSIX bash on Windows")
-    sys.exit(0)
+    """Same resolution as the other suites, shared in bash_for_tests.py: on
+    Windows `bash` may be the WSL launcher, which cannot resolve C:/ paths, and
+    a candidate is probed with a real path before it is used."""
+    return bash_or_skip("codex_models.sh needs a POSIX bash", SCRIPT)
 
 
 BASH = find_bash()

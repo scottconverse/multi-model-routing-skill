@@ -18,28 +18,63 @@ description: >-
 
 # Multi-Model Routing
 
-You have up to five routing tiers, on four separate meters. Use them
-deliberately so the owner's Claude usage goes to work that actually needs
-Claude:
+You have **four routing tiers**, on four separate meters. A tier names an
+*intent* — how much capability a step needs and whose meter the call may spend —
+and the resolver on this machine answers it with a concrete backend, model and
+endpoint. Tiers are the vocabulary; the resolver is the discovery mechanism.
 
-1. **Local model engine** — free, private, no quota. Choose the engine with
-   the largest usable local model inventory; see the selection rule below.
-2. **OpenCode Zen** (cloud) — **free, no API key, no account.** 61 models
-   advertised, 8+ of them free-tier. Costs nothing on any meter, which is why
-   it sits above Codex.
-3. **Codex CLI** — OpenAI models, billed to the owner's ChatGPT account.
-   Also runs its agent loop on *local* models for free (`--oss`).
-4. **Antigravity** (`agy`) — reaches multiple Gemini tiers, Claude on a
-   separate meter, and free GPT-OSS 120B. `agy models` is live and
-   authoritative; don't trust a remembered list, including this one — see
-   `references/cross-agent.md` for current tiers and which job wants which.
-5. **Claude subagents** (Agent tool) — billed to the owner's Claude usage.
+| Tier | Intent | Typical answer | Meter |
+|---|---|---|---|
+| `planner` | plan, coordinate, audit, push | a frontier subscription model (Claude Fable/Opus; the top OpenAI model via Codex) | your Claude or ChatGPT subscription |
+| `worker` | coding and mechanical work | a mid-tier subscription model (Claude Sonnet/Haiku; Sol/Luna via Codex) | the same subscription |
+| `cloud` | metered, somebody else's metal | an **Ollama Cloud** model behind the daemon at `http://[::1]:11434` | **your Ollama credit, billed per token** |
+| `local` | free, private, this machine | whatever the local engine is serving | nothing |
+
+**Never guess a tier's answer — ask.** One command, no network, no token spend:
+
+```bash
+python3 scripts/tier_resolve.py --tier all --json --no-smoke
+```
+
+It reads each source's own listing — the CLI's `--help`, the daemon's model
+list — and sends no probe to any model, so it costs nothing and answers in a
+second. A tier this machine cannot resolve is **refused by name, with the fix**,
+and it never falls back to a default: a silent fall spends a different meter and
+reports a run that looks like success. WorkflowWright's scaffolder calls this
+same script when a spec names a `tier`, so a live session and a generated
+workflow answer a tier the same way.
+
+**Two backends are reachable and in no tier, by decision.** OpenCode Zen (free,
+no key, no account) and Antigravity (`agy` — Gemini, GPT-OSS 120B, and Claude on
+a separate meter) are reached by naming them explicitly: their URL, or their
+CLI. Neither is this machine's local engine and neither fits the
+capability-versus-location split the four tiers are built on, so neither is a
+tier. That is a statement about vocabulary, not about reach — a request only
+Antigravity or Zen can serve is still reachable, and `agy models` (live) and
+Zen's `/v1/models` are still the sources for what they offer.
 
 **No single system reaches every model.** Antigravity is the only route to
 Gemini and GPT-OSS, and a second, separately-billed path to Claude models.
-Codex is the only route to the GPT-5.x fleet. Routing *across* systems is how
+Codex is the only route to the GPT-5 family. Routing *across* systems is how
 you reach a model your own harness doesn't offer — read
 `references/cross-agent.md` before assuming a model is unavailable.
+
+**The model backends this skill reaches, cheapest meter first.** The first two
+are free, the third is metered, and the rest spend a subscription:
+
+1. **Local model engine** — free and private: whichever engine on this machine
+   exposes the largest usable model inventory, called with
+   `scripts/call_local.sh`.
+2. **OpenCode Zen** — free cloud models, no key and no account; in no tier, so
+   name it. Reach it with the same script and `CALL_LOCAL_DIALECT=openai`.
+3. **Ollama Cloud** — the `cloud` tier: `:cloud` models behind the daemon at
+   `http://[::1]:11434`, billed per token to your Ollama credit.
+4. **Codex CLI** — your ChatGPT quota. `references/codex.md` picks the model by
+   capability, and `scripts/codex_models.sh --list` says which slugs exist.
+5. **Antigravity** (`agy`) — also in no tier: Gemini, GPT-OSS 120B, and Claude
+   on a meter of its own. `agy models` lists what it has.
+6. **Claude subagents** — the Agent tool's own `model:` enum, for bulk work that
+   must stay on Claude.
 
 ## Before anything else: read the local notes
 
@@ -55,23 +90,44 @@ version control. On a fresh clone it won't exist yet: copy
 in as you learn things. If it's missing, say so and carry on; it is not a
 blocker.
 
+Two more files beside it are yours, git-ignored for the same reason, and read
+by `scripts/tier_resolve.py` when it resolves a tier:
+
+- `references/local-excludes` — glob patterns, one per line, for local model
+  ids this machine must not load from a general-purpose tier (another
+  harness's private profiles, ids carrying their own context settings). A
+  matching id is rejected with the file and line that did it, never dropped
+  silently. The template ships all-comment, so it excludes nothing until you
+  write a pattern.
+- `references/tier-preferences.json` — per tier, an ordered list of preferred
+  model names with the source and date behind each. Discovery decides what
+  exists; this only orders what exists, so a name your machine lacks is
+  skipped rather than invented. No preferred name available means the resolver
+  falls back to its own metadata rule and says so.
+
 ## Routing rule
 
 Two axes, cost and privacy. **Cost is the one that decides most calls.**
 
 - **Cost, cheapest meter first:**
-  1. **Local** — free and private. Grunt work starts with the local engine
-     that exposes the largest usable model inventory.
-  2. **OpenCode Zen** — free, no key. When no local model fits, this costs
-     nothing, so it comes before anything metered. Its free tier includes
-     models that outscore paid tiers further down this list.
-  3. **Codex** — spends ChatGPT quota, roughly 10k+ tokens even for a trivial
-     prompt. Real money; don't loop it carelessly.
-  4. **Antigravity** — a separate meter again, and the only route to Gemini
-     and GPT-OSS.
-  5. **Claude Haiku** for bulk work that must stay on Claude; **premium
-     Claude** (yourself, Opus-class subagents) reserved for core reasoning,
-     architecture, security-sensitive work, and final review.
+  1. **`local`** — free and private, nothing on any meter. Grunt work starts
+     with the local engine that exposes the largest usable model inventory.
+  2. **OpenCode Zen, named explicitly** — free, no key, no account, and in no
+     tier. When no local model fits, this costs nothing, so it comes before
+     anything metered. Its free tier includes models that outscore paid
+     options further down this list.
+  3. **`cloud`** — an Ollama Cloud model behind the daemon at
+     `http://[::1]:11434`. Somebody else's hardware, billed to your Ollama
+     credit **per token**. Cheap is not free: check the price before a large
+     batch, and never quote a dollar figure the report did not compute. The
+     models this tier may pick are ordered in `references/tier-preferences.json`
+     — the section below says where that order came from.
+  4. **`worker`** — spends ChatGPT or Claude subscription quota. A trivial
+     prompt is thousands of tokens; don't loop it carelessly.
+  5. **`planner`** — the frontier subscription tier, reserved for core
+     reasoning, architecture, security-sensitive work, final review, and push.
+     Antigravity, when you name it explicitly, is a separate meter again and
+     the only route to Gemini and GPT-OSS.
 
 - **Privacy — state it honestly.** Only local engines keep data on the
   machine. **Everything else is somebody's cloud, including Claude itself**:
@@ -223,6 +279,45 @@ before you spend model calls on it.
   yourself, or route to a tier that handles schemas well — `agy
   --json-schema` or `codex --output-schema`.
 
+### Ollama Cloud — the `cloud` tier, same daemon, metered
+
+The Ollama daemon on this machine serves two kinds of model from one address,
+and the difference is in the tag — not in the URL, the script, or the dialect:
+
+- a plain tag (`qwen3.6:8b`) is the **`local`** tier: free, on this machine,
+  `free-local` in the resolver's record;
+- a tag ending `:cloud` (`deepseek-v4.1-flash:cloud`) is the **`cloud`** tier:
+  Ollama runs it on its own hardware on the other side of the same API and
+  bills **your Ollama credit, per token** — `ollama-credit` in the record.
+
+The daemon's own listing is the discovery source: the entries carrying a
+`remote_host` are the cloud tier, the ones without it are the local tier. Use
+`http://[::1]:11434` — **not `127.0.0.1:11434`**, which is LM Studio's port on
+this machine. `python3 scripts/tier_resolve.py --tier cloud --json` prints which
+`:cloud` model this machine would pick and why.
+
+```bash
+CALL_LOCAL_DIALECT=openai scripts/call_local.sh \
+  http://[::1]:11434 deepseek-v4.1-flash:cloud "your prompt" 1024
+```
+
+- **Metered, and off this machine.** The bytes are processed on Ollama's
+  hardware, so every privacy rule that applies to Codex applies here, and the
+  credit is a balance that runs down per token. A `:cloud` id appearing in
+  `/api/tags` is not permission to run a 200-item batch on it.
+- **The order this tier tries models in is a measurement, not a preference.**
+  `references/tier-preferences.json` lists the cloud models in order, and every
+  entry names the evidence: `docs/evidence/ollama-cloud-coding-2026-09-23.md`,
+  where 15 Ollama Cloud models ran as coding agents against real open-source
+  bugs and were graded by the projects' own tests. Re-measure before trusting an
+  entry more than a month old, and edit the file — the installed copy is yours.
+- **`references/local-excludes` does not apply here.** That per-machine list
+  filters the daemon's *local* half (a matching id is rejected for the local
+  tier, with the file and line that did it). A `:cloud` model is not on this
+  machine to load, so no pattern in that file excludes one.
+- **`--report` costs a run from a dated price table** and labels the figure
+  `est.`. The real bill is Ollama's own usage page.
+
 ### OpenCode Zen — free cloud, same script
 
 The bundled script reaches it too; it is an OpenAI-dialect endpoint, so state
@@ -233,18 +328,22 @@ CALL_LOCAL_DIALECT=openai scripts/call_local.sh \
   https://opencode.ai/zen deepseek-v4-flash-free "your prompt" 1024
 ```
 
-- **No API key and no account.** `GET /v1/models` lists 61 models; the ones
-  ending `-free` cost nothing. *Verified 2026-08-09 from this machine:* a
-  one-word reply in **9.1 s**, `[receipt] in=88 out=21`, no credentials sent.
+- **No API key and no account.** `GET /v1/models` lists them; the ones ending
+  `-free` cost nothing. It printed **80** models on 2026-09-23, and that listing
+  is committed as `tests/fixtures/opencode-zen-models.json` — read the capture
+  for a name, and the endpoint for whether the name is still there. *Verified
+  2026-08-09 from this machine:* a one-word reply in **9.1 s**,
+  `[receipt] in=88 out=21`, no credentials sent.
 - **State the dialect.** `auto` probes `/v1/messages` first and Zen serves that
   path only for paid Claude models, answering 401/400 for free ones — a 400 is
   usually a genuine bad request, so the fallback deliberately does not retry on
   it. `CALL_LOCAL_DIALECT=openai` skips the wrong guess entirely.
 - **Use it when no local model fits and the work is not sensitive.** It is free,
   so it beats spending ChatGPT or Claude quota. On the open benchmark data
-  `deepseek-v4-flash-free` scores **152.53**, above `gpt-5.4-mini` at 148.91 —
-  a paid tier further down this ladder. Check with `scripts/benchmarks.sh`
-  rather than trusting that number's freshness.
+  `deepseek-v4-flash-free` scores above several paid models in the same table,
+  which is the point — run `scripts/benchmarks.sh` and read the current rows
+  rather than trusting a number recalled from prose. The measured table, with
+  its source and date, is in `references/benchmarks.md`.
 - **Anonymous means unaccountable.** No key means no terms tied to the owner
   and no controllable quota. Fine for ordinary work; for secrets, credentials
   or private client code, stay local.
@@ -261,12 +360,15 @@ discovery rules, and the rest of the CLI surface.
 
 - **Choosing the model is YOUR call, made on capability — not a quota question
   you put to the user.** These models have distinct, published strengths:
-  bulk grunt work → `gpt-5.6-luna` (or `gpt-5.4-mini` when the batch has images
-  or long inputs); fast interactive code edits → `gpt-5.3-codex-spark`; review,
-  audits and long agentic runs → `gpt-5.6-sol`. Ask the user only if a call
-  actually fails on quota. **These slugs are prose, not a live source — they
-  will drift.** `scripts/codex_models.sh --list` reads Codex's own model
-  cache; check it before trusting a slug you have not used recently.
+  bulk grunt work → `gpt-5.6-luna`; balanced one-shot work → `gpt-5.6-terra`;
+  review, audits and long agentic runs → `gpt-5.6-sol`. Ask the user only if a
+  call actually fails on quota. **These slugs are prose, not a live source —
+  they will drift, and two rows that used to sit here are already gone** (a
+  vision-capable mini and a latency-optimized model; `codex.md` §1 says what
+  replaced them). `scripts/codex_models.sh --list` reads Codex's own model
+  cache; run it — do not route to a slug from memory or from this list, and do
+  not point a job needing images or a fast interactive loop at Codex until that
+  command prints a model that offers it.
 - **Get the ID exactly right.** A wrong model ID returns `400 … not supported
   with a ChatGPT account`, which reads like "no access" but means "no such
   model." Don't generalize one rejection into "that tier is unavailable."
@@ -294,9 +396,11 @@ schema-validated classification, with a token receipt in the same JSON.
 `--json-schema` requires `--output-format json`, or it errors.
 
 - `agy models` lists what's available — free, first-class, no equivalent in
-  Codex. Use it instead of guessing.
+  Codex. Use it instead of guessing; the committed record of what it printed on
+  2026-09-23 is `tests/fixtures/agy-models-list.txt`.
 - Reaches models nothing else here does: **Gemini** and **GPT-OSS 120B**, plus
-  Claude Sonnet/Opus 4.6 on a **separate meter from Claude quota**.
+  Claude Sonnet/Opus 4.6 on a **separate meter from Claude quota** — both still
+  offered on 2026-09-23, and both listed by `agy models` rather than assumed.
 - ⚠️ It injects a large system prompt — ~27k input tokens even for a one-line
   request. Fast and structured, but not cheap per item; for very large batches
   weigh it against a local model.

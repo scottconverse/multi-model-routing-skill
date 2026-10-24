@@ -17,21 +17,22 @@ shape wants which tier — is durable. The *slugs* are not; OpenAI renames and
 retires them, and this table has no mechanism of its own to notice. See §2 for
 what `codex_models.sh` actually reads and how fresh it is.
 
-| Task | Tier (verify the exact slug live) | Why |
+| Task | Model (verify the exact slug live) | Why |
 |---|---|---|
 | **Bulk grunt work** — tagging, classifying, field extraction, ticket/log summaries, short routine drafts | `gpt-5.6-luna` | Purpose-built for high-volume, well-defined, rule-clear jobs. Cheapest and fastest. This is literally its design brief and it maps exactly onto what this skill calls grunt work. |
-| **Bulk work needing images or a big context** | `gpt-5.4-mini` | 400k context, vision, strong agentic reliability, very cheap. Use over Luna when the batch involves images or long inputs. |
-| **Fast interactive code edits** — targeted changes, refining logic or UI, contextual questions about a codebase | `gpt-5.3-codex-spark` | Real-time coding model, 1000+ tok/s. Built for near-instant iterate-while-you-watch loops. |
 | **Serious code review, audits, long agentic runs** | `gpt-5.6-sol` | Flagship. Leads the Coding Agent Index; best long-horizon completion *and* the fewest tokens to get there. |
 | **Balanced one-shot work**, not long-horizon | `gpt-5.6-terra` | GPT-5.5-level quality at roughly half the cost — but see the trap below. |
-| Prior generation | `gpt-5.5`, `gpt-5.4` | No reason to prefer these over Terra/Sol unless reproducing older behavior. |
+| Prior generation | `gpt-5.5` | No reason to prefer it over Terra/Sol unless reproducing older behavior. |
+| **Images, very large contexts, fast interactive iteration** | **nothing in this machine's list** | Two rows used to sit here — a vision-capable 400k-context mini model and a latency-optimized `codex`-branded one. Neither is in the live list any more (checked 2026-09-23 against `codex_models.sh --list`), and naming a slug this machine's Codex does not offer is how a batch fails at the first call. Route those jobs elsewhere: a vision-capable local model (`references/local-backends.md`) or Antigravity (`references/cross-agent.md`). |
 
-*Verified 2026-08-10: all six slugs above are present in the live cache on
-this machine.* The cache also carries `gpt-5.6-sol-wm` (a routing alias, not a
-direct choice) and `codex-auto-review` (Codex's own internal review model, not
-meant for this table) — `codex_models.sh`'s default output lists everything in
-the cache; this table's curation is what says which entries are worth picking
-from, not the cache itself.
+*Verified 2026-08-10: the slugs this table names are present in the live cache on
+this machine; the two rows that are gone were checked against the same list on
+2026-09-23 and are gone.* The cache also carries entries this table does not
+pick from — an internal review model of Codex's own, and a routing alias — and
+`codex_models.sh`'s default output lists everything in the cache: this table's
+curation is what says which entries are worth picking from, not the cache
+itself. An entry in the cache that is not named here is unnamed on purpose, not
+forgotten.
 
 ### Two traps worth knowing
 
@@ -46,15 +47,18 @@ for Terra. Superb for high-volume well-defined items; do not point it at large
 codebases, multi-document synthesis, or anything needing recall across a big
 context. Keep Luna's inputs small and self-contained.
 
-**Spark is a latency model, not a depth model.** Text-only, 128k context,
-optimized for interactive iteration. It will complete a long unattended job,
-but it is off-label for one — reach for Sol there.
+**The latency model is no longer offered.** The `codex`-branded spark model this
+section used to warn about — text-only, 128k context, built for
+iterate-while-you-watch loops, off-label for long unattended jobs — is not in
+the live list as of 2026-09-23. So there is no fast interactive row in the table
+above, and an interactive edit loop should not be routed to Codex on the
+strength of a remembered slug. Confirm with `--list` before you reach for one.
 
 ### Pairing rule
 
-When Codex both writes and reviews, use **different lineages**: let Spark or
-Terra implement and `gpt-5.6-sol` review. A model reviewing its own output
-shares its blind spots.
+When Codex both writes and reviews, use **different lineages**: let Terra
+implement and `gpt-5.6-sol` review. A model reviewing its own output shares its
+blind spots.
 
 ---
 
@@ -79,6 +83,14 @@ scripts/codex_models.sh --model gpt-5.6-sol   # one model, full detail incl. con
 scripts/codex_models.sh --list             # slugs only
 ```
 
+**What `--list` prints here is also on disk as a capture:**
+`tests/fixtures/codex-models-list.txt` — 7 slugs, taken 2026-09-23. It is
+another suite's pinned input, so it is deliberately left as captured, and it
+does **not** match the live list read the same day: the command printed **6**
+slugs, without `gpt-6-astra`. Two counts for one day means the capture is a
+photograph of an earlier state of the cache, not of now — which is the whole
+reason this file's tables are keyed to the live command and not to that file.
+
 If the cache is missing or looks stale, the fix is **one real `codex exec`
 call** — not `codex doctor`, which was the first thing tried here and verified
 not to help.
@@ -86,8 +98,10 @@ not to help.
 **Get the IDs exactly right.** A wrong ID returns
 `400 invalid_request: model not supported with a ChatGPT account` — which
 reads like "no access" but means "no such model." That exact mistake produced
-a false "sol/terra/luna unavailable" conclusion here on 2026-08-08; the real
-IDs are `gpt-5.6-*`, not `gpt-5.3-codex-*`, and all seven work fine.
+a false "sol/terra/luna unavailable" conclusion here on 2026-08-08: the IDs
+tried were from a `codex`-branded family that no longer exists, while the ones
+`--list` prints worked all along. Take the ID from that output, never from a
+remembered family name.
 
 A rejection costs **zero tokens** (rejected at validation). A success costs
 real quota — roughly 10k+ even for a trivial prompt. So probing an ID you
@@ -138,7 +152,7 @@ documentation defects with file:line references and P-level severities that
 | `-o, --output-last-message <FILE>` | write the final message to a file — clean capture, no stdout scraping |
 | `--json` | streaming JSON events |
 | `--oss --local-provider <ENGINE>` | **run Codex's agent loop against a local model.** Query the installed CLI's live help for supported values, then pass the engine selected by the largest usable local model inventory. |
-| `-i, --image <FILE>...` | vision input (Sol, Terra, Luna, 5.4, 5.4-mini — *not* Spark) |
+| `-i, --image <FILE>...` | vision input. Which models accept it is a fact about the live list, not about this table: the vision-capable mini model this row used to name is gone from the cache as of 2026-09-23, and `references/cross-agent.md` is the better route for image work here |
 | `-s, --sandbox <MODE>` | **keep `read-only` for questions and reviews.** Default is workspace-write with approval=never — it *will* edit files. |
 | `-C, --cd <DIR>` / `--add-dir` | scope which directories are visible |
 | `-p, --profile <NAME>` | layer `$CODEX_HOME/<name>.config.toml` over the base config |

@@ -1,0 +1,67 @@
+{
+  "_note": "DERIVED from ollama-tags.json, not a capture. Every entry here lacks remote_host, so this inventory holds ZERO cloud models -- the shape a machine with only local Ollama models has. Two of the three entries keep a ':cloud' in their name on purpose: the name is the weakest discriminator and this fixture proves it is not the one used.",
+  "models": [
+    {
+      "name": "kimi-k2.6:cloud",
+      "model": "kimi-k2.6:cloud",
+      "modified_at": "2026-09-16T15:46:52.3001266-06:00",
+      "size": 4248000000,
+      "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "llama",
+        "families": null,
+        "parameter_size": "1.04T",
+        "quantization_level": "INT4",
+        "context_length": 262144,
+        "embedding_length": 2048
+      },
+      "capabilities": [
+        "vision",
+        "thinking",
+        "completion",
+        "tools"
+      ]
+    },
+    {
+      "name": "llama3.2:3b",
+      "model": "llama3.2:3b",
+      "modified_at": "2026-09-16T15:46:52.318268-06:00",
+      "size": 2019393189,
+      "digest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "details": {
+        "parameter_size": "3.2B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 131072,
+        "embedding_length": 3072
+      },
+      "capabilities": [
+        "completion",
+        "tools"
+      ]
+    },
+    {
+      "name": "gpt-oss:20b-cloud",
+      "model": "gpt-oss:20b-cloud",
+      "modified_at": "2026-09-16T15:46:52.318268-06:00",
+      "size": 4248000000,
+      "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "llama",
+        "families": null,
+        "parameter_size": "20.9B",
+        "quantization_level": "MXFP4",
+        "context_length": 131072,
+        "embedding_length": 2880
+      },
+      "capabilities": [
+        "completion",
+        "tools",
+        "thinking"
+      ]
+    }
+  ]
+}

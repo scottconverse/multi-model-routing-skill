@@ -1,10 +1,11 @@
 # multi-model-routing — Manual
 
-**Version: v0.3.6**
+**Version: v0.3.10**
 
 A skill that teaches a coding agent to send bulk, mechanical work to the
 cheapest backend that can actually do it — the free LLMs already on your
-machine first, then Codex, then Claude's cheap tier, with premium Claude
+machine first, then anything free and cloud-hosted, then somebody else's metal
+billed by the token, then your own subscription, with the frontier tier
 reserved for work that needs it.
 
 ---
@@ -31,9 +32,19 @@ own hardware, and something better checks the result.
 
 ## 2. Install
 
-**The installer is the short path.** It auto-detects Claude Code and
-Antigravity, installs into each, creates your notes file from the template, and
-will never overwrite an existing one:
+**Where this lives.** This skill is now the `routing/` directory of
+[WorkflowWright](https://github.com/scottconverse/WorkflowWright), alongside
+WorkflowWright's own skill. It did not stop being a separate skill: everything on
+this page still works from a clone of this directory, and `python3 install.py`
+still installs this skill alone. If you have the WorkflowWright checkout, use the
+installer at *its* root — `python3 install.py` there installs both skills into
+every harness on the machine, and `python3 routing/install.py` installs just this
+one. The checks below also moved: the six suites, shellcheck and the file guards
+now run from the WorkflowWright root as `python scripts/gate.py`.
+
+**The installer is the short path.** It auto-detects Claude Code, Codex,
+Antigravity and DeepSeek Harness, installs into each one that is here, creates
+your notes file from the template, and will never overwrite an existing one:
 
 ```bash
 git clone https://github.com/scottconverse/multi-model-routing-skill.git
@@ -44,8 +55,13 @@ python3 install.py
 | Flag | Effect |
 |---|---|
 | `--list` | dry run — prints what it would do, changes nothing |
-| `--app claude` / `--app antigravity` | just that harness (repeatable) |
+| `--app claude` / `--app codex` / `--app antigravity` / `--app dsh` | just that harness (repeatable) |
 | `--project DIR` | into `DIR/.claude/skills` for one project only |
+| `--skills-dir DIR` | into `DIR/multi-model-routing`, whatever DIR is — a throwaway home, a CI job, or a harness this list does not name. Mutually exclusive with `--project` |
+
+DeepSeek Harness reads `$DSH_HOME/skills`, falling back to `~/.dsh/skills` —
+the two roots its own skill provider resolves. It is the one target whose
+location a variable decides, so `--app dsh` follows it.
 
 **Install it in every harness you use.** Routing advice only helps the session
 that can read it — a skill living in one agent can't tell the others what to
@@ -97,22 +113,40 @@ engine and cloud services you have.
 
 Two axes, and they point in opposite directions.
 
-**Cost — cheapest tier that can do the job:**
+**Cost — cheapest tier that can do the job.** The four tiers are vocabulary:
+each names an *intent*, and `scripts/tier_resolve.py` answers it with a
+concrete backend, model and endpoint on this machine.
 
-| Tier | Backend | Cost |
-|---|---|---|
-| 1 | Local model engine with the largest usable model inventory | free, no quota |
-| 2 | OpenCode Zen | **free, no API key, no account** |
-| 3 | Codex CLI | your ChatGPT quota |
-| 4 | Antigravity (`agy`) | a separate meter again |
-| 5 | Claude Haiku | cheap Claude tier |
-| 6 | Premium Claude | reserve for reasoning, architecture, review |
+| Tier | Intent | Typical answer here | Meter |
+|---|---|---|---|
+| 1 | `local` — free, private, this machine | the **Local model engine** with the largest usable model inventory | nothing |
+| 2 | *(no tier)* — OpenCode Zen, named explicitly | a `-free` cloud model | **free, no API key, no account** |
+| 3 | `cloud` — metered, somebody else's metal | an Ollama Cloud model behind the daemon at `http://[::1]:11434` | **your Ollama credit, per token** |
+| 4 | `worker` — coding and mechanical work | Claude Sonnet/Haiku; Sol/Luna via Codex | your ChatGPT or Claude subscription |
+| 5 | `planner` — plan, coordinate, audit, push | a frontier subscription model | the same subscription |
 
-OpenCode Zen sits above Codex because it costs nothing. It advertises 61
-models, the `-free` ones need no credentials, and one of them
-(`deepseek-v4-flash-free`, 152.53 on the open benchmark data) scores above
-`gpt-5.4-mini` at 148.91 — a paid tier further down this table. It is an
-OpenAI-dialect endpoint, so pass `CALL_LOCAL_DIALECT=openai`.
+Antigravity (`agy`) is a separate meter again and is also in no tier — name it
+explicitly.
+
+OpenCode Zen sits above the metered tiers because it costs nothing. It listed
+**80** models on 2026-09-23 (the listing is committed as
+`tests/fixtures/opencode-zen-models.json`), the `-free` ones need no
+credentials, and on the open benchmark data one of them scores above several
+paid models in the same table — run `scripts/benchmarks.sh` for the current
+rows rather than trusting a remembered number; the measured table with its
+source and date is in [`references/benchmarks.md`](../references/benchmarks.md).
+It is an OpenAI-dialect endpoint, so pass `CALL_LOCAL_DIALECT=openai`.
+
+**Ask, don't guess, which model a tier resolves to:**
+
+```bash
+python3 scripts/tier_resolve.py --tier all --json --no-smoke
+```
+
+It reads each source's own listing, sends no probe to any model, and costs
+nothing. A tier this machine cannot resolve is refused **by name, with the
+fix**, and never falls back to a default — a silent fall would spend a
+different meter and report a run that looks like success.
 
 **Privacy — say it straight.** Only tier 1 keeps data on your machine.
 **Everything else is somebody's cloud, Claude included** — this whole tool runs
@@ -148,6 +182,8 @@ backend only counts as available after it returns a one-word smoke reply, so
 | Backend | Probe | Healthy looks like |
 |---|---|---|
 | Each local engine | Its live model-list command or API | reachable models + capabilities |
+| Ollama | `GET /api/tags` at `http://[::1]:11434` | two halves in one list: plain tags (local) and `remote_host` entries (cloud) |
+| OpenCode Zen | `GET https://opencode.ai/zen/v1/models` | JSON list, no key sent |
 | Codex CLI | `codex doctor` | active model, auth, install health |
 | Antigravity | `agy models` | model IDs + display names |
 | Claude subagents | always available | — |
@@ -166,6 +202,47 @@ back to the next-largest usable inventory.
 Treat a model as available only after the engine is healthy and the model has
 passed a one-word smoke test in this session. Cache the result for the session,
 and use the engine's own documented command or API to load a model when needed.
+
+### The daemon's other half — Ollama Cloud (the `cloud` tier)
+
+Ollama serves two kinds of model from **one address**, and the difference is in
+the tag rather than in the URL, the script or the dialect:
+
+- a plain tag (`qwen2.5:7b`) is the **`local`** tier: free, on this machine,
+  `free-local` in the resolver's record;
+- a tag ending `:cloud` (`deepseek-v4.1-flash:cloud`) is the **`cloud`** tier:
+  Ollama runs it on its own hardware on the other side of the same API, and it
+  bills **your Ollama credit, per token** — `ollama-credit` in the record.
+
+The daemon's own listing is the discovery source: entries carrying a
+`remote_host` are the cloud tier, the ones without it are local.
+
+```bash
+CALL_LOCAL_DIALECT=openai scripts/call_local.sh \
+  http://[::1]:11434 deepseek-v4.1-flash:cloud "your prompt" 1024
+```
+
+Use `http://[::1]:11434` — **not `127.0.0.1:11434`**, which is LM Studio's port
+on this machine. `python3 scripts/tier_resolve.py --tier cloud --json` prints
+which `:cloud` model this machine would pick, and why.
+
+Three things worth knowing before you route a batch here:
+
+- **Metered, and off this machine.** The bytes are processed on Ollama's
+  hardware, so every privacy rule that applies to Codex applies here too, and
+  the credit is a balance that runs down per token. A `:cloud` id appearing in
+  the daemon's listing is not permission to run a 200-item batch on it.
+- **The order this tier tries models in is a measurement, not a preference.**
+  [`references/tier-preferences.json`](../references/tier-preferences.json)
+  lists the cloud models in order and every entry names its evidence:
+  [`docs/evidence/ollama-cloud-coding-2026-09-23.md`](./evidence/ollama-cloud-coding-2026-09-23.md),
+  where 15 Ollama Cloud models ran as coding agents against real open-source
+  bugs and were graded by the projects' own tests. Re-measure before trusting
+  an entry more than a month old — the installed copy is yours to edit.
+- **`references/local-excludes` does not apply here.** That per-machine list
+  filters the daemon's *local* half (a matching id is rejected for the local
+  tier, with the file and line that did it). A `:cloud` model is not on this
+  machine to load, so no pattern in that file excludes one.
 
 ### Codex CLI
 
@@ -193,7 +270,9 @@ agy -p "task" --model <M> --output-format json --json-schema schema.json
 
 It reaches models nothing else here does — **Gemini** and **GPT-OSS 120B** —
 and offers Claude Sonnet/Opus 4.6 on a **meter separate from your Claude
-quota**, which matters when Claude is running tight.
+quota**, which matters when Claude is running tight. Both Claude ids were still
+on the live list on 2026-09-23; that is the claim, and `agy models` is what
+settles it, not this paragraph.
 
 It's also the best structured-batch surface available: `--json-schema` (which
 requires `--output-format json`) returns a parsed `structured_output` object
@@ -414,6 +493,44 @@ copy.
 **Every entry carries an as-of date.** Anything older than a month is a
 hypothesis to re-verify, not a fact. When the agent learns a durable fact
 during a session, it should offer to record it there with today's date.
+
+### Two more files you own
+
+The same rule covers the two files the tier resolver reads, and both are
+git-ignored for the same reason: they describe your machine, so they must never
+reach version control or an install on someone else's.
+
+**`references/local-excludes` — ids your local tier must not offer.** One glob
+per line (`halo/*`, `*-private-*`), blank and `#` lines ignored. Any local model
+id matching a pattern is rejected for the local tier, and the record says which
+line did it rather than dropping the model silently — an id that vanishes with
+no reason looks exactly like an engine that never served it. This is for models
+that are not general-purpose: another harness's private profiles, anything
+carrying its own context settings, anything that has already caused a problem
+when reached from outside the tool that owns it. The repo ships
+`references/local-excludes.example`; your install creates `local-excludes` from
+it, and **the template is entirely comments, so it excludes nothing** until you
+write a pattern. If you set none, nothing is excluded and the record says so.
+
+**`references/tier-preferences.json` — which model you'd rather each tier
+used.** Per tier, an ordered list of preferred model names, each with the
+`source` and the `date` that put it there. It ships seeded for the `cloud` tier
+from a dated coding run, and empty for the other three, because which local
+model is best is a fact about *your* memory and engine. Read the two rules that
+make it safe to edit:
+
+- **Discovery decides what exists; this file only orders what exists.** A
+  preferred name the machine does not have is skipped, not invented — it is an
+  order, never an inventory. Adding a name here cannot conjure a model.
+- **Every preference says where it came from.** A rank with no source is
+  somebody's memory, so entries carry `source` and `date`, and the resolver
+  repeats them in its `why`. When no preferred name is available it falls back
+  to its own metadata rule and says that instead, so the reason is never
+  unclear.
+
+Disagree with the shipped order by editing your copy: put your own model first,
+with the source you're relying on. Delete the file and the resolver still works
+— it just decides by metadata and tells you that is what it did.
 
 ---
 
@@ -652,6 +769,7 @@ python3 install.py --uninstall            # everywhere it's installed
 python3 install.py --uninstall --list     # preview first, changes nothing
 python3 install.py --uninstall --app antigravity
 python3 install.py --uninstall --project DIR
+python3 install.py --uninstall --skills-dir DIR
 ```
 
 **Your `local-notes.md` is preserved**, copied to

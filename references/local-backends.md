@@ -23,6 +23,17 @@ stopped, the model may not fit in RAM/VRAM, or the model may lack the required
 capability. Count a model only after the engine can list it and the model has
 passed the smoke test.
 
+**A listed id can also be one this machine must not load.** Some ids in a local
+inventory are not general-purpose models: another harness's private profiles,
+models that carry their own context settings, anything that has already caused a
+problem when reached from outside the tool that owns it. Those belong in
+`references/local-excludes` (one glob per line, git-ignored, per machine). They
+are rejected rather than counted, and they stay in the record with the file and
+line that rejected them — an id that disappears from a candidate list with no
+reason reads exactly like an engine that never served it, which is a machine
+problem worth seeing. `scripts/tier_resolve.py` applies this list; by hand,
+check it before trusting an inventory.
+
 ## 2. Call a compatible local endpoint
 
 `scripts/call_local.sh` accepts a base URL, model identifier, prompt, and token
