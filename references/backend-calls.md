@@ -1,6 +1,45 @@
-# Backend call details (OpenCode Zen, Antigravity)
+# Backend call details (Ollama Cloud, OpenCode Zen, Antigravity)
 
 Read this before the first OpenCode Zen or Antigravity (`agy`) call in a session.
+
+### Ollama Cloud — the `cloud` tier, same daemon, metered
+
+The Ollama daemon on this machine serves two kinds of model from one address,
+and the difference is in the tag — not in the URL, the script, or the dialect:
+
+- a plain tag (`qwen3.6:8b`) is the **`local`** tier: free, on this machine,
+  `free-local` in the resolver's record;
+- a tag ending `:cloud` (`deepseek-v4.1-flash:cloud`) is the **`cloud`** tier:
+  Ollama runs it on its own hardware on the other side of the same API and
+  bills **your Ollama credit, per token** — `ollama-credit` in the record.
+
+The daemon's own listing is the discovery source: the entries carrying a
+`remote_host` are the cloud tier, the ones without it are the local tier. Use
+`http://[::1]:11434` — **not `127.0.0.1:11434`**, which is LM Studio's port on
+this machine. `python3 scripts/tier_resolve.py --tier cloud --json` prints which
+`:cloud` model this machine would pick and why.
+
+```bash
+CALL_LOCAL_DIALECT=openai scripts/call_local.sh \
+  http://[::1]:11434 deepseek-v4.1-flash:cloud "your prompt" 1024
+```
+
+- **Metered, and off this machine.** The bytes are processed on Ollama's
+  hardware, so every privacy rule that applies to Codex applies here, and the
+  credit is a balance that runs down per token. A `:cloud` id appearing in
+  `/api/tags` is not permission to run a 200-item batch on it.
+- **The order this tier tries models in is a measurement, not a preference.**
+  `references/tier-preferences.json` lists the cloud models in order, and every
+  entry names the evidence: `docs/evidence/ollama-cloud-coding-2026-09-23.md`,
+  where 15 Ollama Cloud models ran as coding agents against real open-source
+  bugs and were graded by the projects' own tests. Re-measure before trusting an
+  entry more than a month old, and edit the file — the installed copy is yours.
+- **`references/local-excludes` does not apply here.** That per-machine list
+  filters the daemon's *local* half (a matching id is rejected for the local
+  tier, with the file and line that did it). A `:cloud` model is not on this
+  machine to load, so no pattern in that file excludes one.
+- **`--report` costs a run from a dated price table** and labels the figure
+  `est.`. The real bill is Ollama's own usage page.
 
 ### OpenCode Zen — free cloud, same script
 

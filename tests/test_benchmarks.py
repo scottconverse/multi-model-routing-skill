@@ -15,29 +15,18 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from bash_for_tests import bash_or_skip  # noqa: E402  (path set just above)
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = (ROOT / "scripts" / "benchmarks.sh").as_posix()
 
 
 def find_bash():
-    """Same resolution as test_call_local.py: on Windows `bash` is the WSL shim,
-    which cannot resolve C:/ paths. Prefer Git Bash."""
-    if sys.platform != "win32":
-        return "bash"
-    found = shutil.which("bash")
-    if found and "system32" not in found.lower() and "windowsapps" not in found.lower():
-        return found
-    git = shutil.which("git")
-    if git:
-        cand = pathlib.Path(git).resolve().parent.parent / "bin" / "bash.exe"
-        if cand.is_file():
-            return str(cand)
-    for cand in (r"C:\Program Files\Git\bin\bash.exe",
-                 r"C:\Program Files (x86)\Git\bin\bash.exe"):
-        if pathlib.Path(cand).is_file():
-            return cand
-    print("SKIP: no Git Bash found; benchmarks.sh needs a POSIX bash on Windows")
-    sys.exit(0)
+    """Same resolution as test_call_local.py, shared in bash_for_tests.py: on
+    Windows `bash` may be the WSL launcher, which cannot resolve C:/ paths, and
+    the candidate is probed with a real path before it is used."""
+    return bash_or_skip("benchmarks.sh needs a POSIX bash", SCRIPT)
 
 
 BASH = find_bash()
@@ -76,12 +65,25 @@ def run(*args, cache=None, timeout=120):
 results = []
 
 
+def _say(text):
+    """print() that cannot die on a character the console codepage lacks.
+
+    A failing check prints its detail, and the detail can be the very character the
+    check exists to find (a non-cp437 literal). On a cp1252 console print() then raised
+    UnicodeEncodeError and the run ended in a traceback about encoding instead of the
+    name of the broken check. Unencodable characters are backslash-escaped, so the red
+    line always reaches the reader. Source stays ASCII: the cp437 guard scans this file.
+    """
+    enc = sys.stdout.encoding or "ascii"
+    print(text.encode(enc, "backslashreplace").decode(enc))
+
+
 def check(name, cond, detail=""):
     results.append((name, bool(cond)))
     # ASCII only -- an em dash here is absent from cp437 (the historic cmd.exe
     # codepage) and sat in the FAILURE branch, so the harness raised
     # UnicodeEncodeError on exactly the run that had something to report.
-    print(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"  - {detail}" if detail and not cond else ""))
+    _say(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"  - {detail}" if detail and not cond else ""))
 
 
 CACHE = make_cache()

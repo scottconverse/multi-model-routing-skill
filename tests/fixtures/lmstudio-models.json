@@ -1,0 +1,75 @@
+{
+  "data": [
+    {
+      "id": "qwen3.6-35b-a3b-mtp",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "halo/qwen3.8-27b",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "qwen3-coder-30b-a3b-instruct@q4_k_m",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "qwen3-coder-30b-a3b-instruct@q6_k",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "qwen3.8-27b-uncensored",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "halo/qwen3-coder-30b-a3b-q4km",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "halo/qwen3.6-35b-a3b",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "halo/qwen3-coder-30b-a3b",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "nvidia-nemotron-3.5-lightning-30b-a3b",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "qwen3.8-27b",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "unsloth/qwen3-coder-30b-a3b-instruct",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "qwen3-vl-30b-a3b-instruct",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "qwen/qwen3.6-35b-a3b",
+      "object": "model",
+      "owned_by": "organization_owner"
+    },
+    {
+      "id": "text-embedding-nomic-embed-text-v1.5",
+      "object": "model",
+      "owned_by": "organization_owner"
+    }
+  ],
+  "object": "list"
+}

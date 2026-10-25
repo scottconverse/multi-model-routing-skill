@@ -1,0 +1,11 @@
+{
+  "name": "multi-model-routing",
+  "description": "Route batch and mechanical work across whatever model backends are actually available on the machine -- local engines, OpenCode Zen, Codex, Antigravity and Claude -- cheapest meter first, with local output never shipped unreviewed.",
+  "version": "0.3.10",
+  "author": {
+    "name": "Scott Converse"
+  },
+  "homepage": "https://scottconverse.github.io/multi-model-routing-skill/",
+  "repository": "https://github.com/scottconverse/multi-model-routing-skill",
+  "license": "MIT"
+}

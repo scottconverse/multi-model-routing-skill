@@ -1,0 +1,48 @@
+{
+  "_note": "Preferred models per tier, in the order to try them. This file is an ORDER, never an inventory: discovery still decides what EXISTS on this machine, a name listed here that is not there is skipped, and the record says which rule decided when none of them applies. Every entry carries the source of the claim and the date it was measured, because a preference with no source is indistinguishable from a guess. Re-measure before trusting an entry more than a month old. The copy in your install is yours to edit.",
+  "as_of": "2026-09-23",
+  "_schema": {
+    "preferences.<tier>": "an ordered list of {name, source, date}. `name` is matched against what discovery actually found -- the whole id, or the id without its ':tag' -- so 'deepseek-v4.1-flash' matches the daemon's 'deepseek-v4.1-flash:cloud'.",
+    "empty list": "the tier falls back to the rule it had, and `why` names that rule and says why no preferred name applied."
+  },
+  "_measured_run": {
+    "file": "docs/evidence/ollama-cloud-coding-2026-09-23.md -- the 2026-09-23 Ollama Cloud coding test",
+    "what": "15 Ollama Cloud models run as coding agents (Claude Code, headless, pointed at Ollama) on real open-source bugs from SWE-rebench V2, graded by the projects' own hidden upstream tests. One try per model per bug, 25-minute limit. 8 bugs ran; yt-dlp-13361 was dropped from scoring as unfair (its hidden test checks a change the issue never mentions), so every score is out of the 7 fair bugs.",
+    "cost": "an ESTIMATE from the token counts in each agent log at Ollama's peak prices. The Ollama usage page is the real number.",
+    "limits": "one try each: 7 versus 6 is a single bug, and the run cannot separate the four models that scored 7."
+  },
+  "preferences": {
+    "planner": [],
+    "worker": [],
+    "cloud": [
+      {
+        "name": "deepseek-v4.1-flash",
+        "source": "docs/evidence/ollama-cloud-coding-2026-09-23.md: 7/7 fixed, the cheapest of the four models that fixed all seven ($0.20 for all 8 runs, 1.5 min average). Scott's stated pick for everyday work.",
+        "date": "2026-09-23"
+      },
+      {
+        "name": "glm-5.3",
+        "source": "docs/evidence/ollama-cloud-coding-2026-09-23.md: 7/7 fixed, $1.60, 2.3 min average. Scott's stated pick when the work is hard.",
+        "date": "2026-09-23"
+      },
+      {
+        "name": "minimax-m3",
+        "source": "docs/evidence/ollama-cloud-coding-2026-09-23.md: 7/7 fixed, $1.85, 3.4 min average.",
+        "date": "2026-09-23"
+      },
+      {
+        "name": "kimi-k3",
+        "source": "docs/evidence/ollama-cloud-coding-2026-09-23.md: 7/7 fixed, $2.63, 3.1 min average. Also the largest model this daemon offers (2.81T) -- the reason nothing here ranks by size any more.",
+        "date": "2026-09-23"
+      }
+    ],
+    "local": []
+  },
+  "notes": {
+    "planner": "Empty on purpose. This tier is ordered by its role names in scripts/tier_resolve.py (TIER_SOURCES): fable, then opus, which the CLI's own alias list defines. A name added here is matched against what the CLI offers (whole name or last segment); it can reorder those candidates, it cannot add one the CLI does not have.",
+    "worker": "Empty on purpose, as for planner: the CLI's aliases decide (sonnet, then haiku), and a role name its help text does not mention is unproven rather than rejected.",
+    "local": "Empty on purpose, and this one is MACHINE-SPECIFIC: which local model is best depends on THIS machine's RAM/VRAM and on what LM Studio or Ollama actually serves. Fill it in on your own machine and leave the shipped list empty -- a name here that this machine cannot see is skipped, but a name that fits one machine's hardware is a claim about every other machine's too. Empty, the local tier falls back to the largest usable inventory and that engine's own order, and `why` says so.",
+    "ranking": "The four cloud entries are the models this run could not separate at 7/7, ordered by its estimated cost. Nothing is ranked by parameter count, list position or name: the tier that used to pick the smallest published size had gpt-oss:20b, which fixed 2 of those 7 bugs while these four fixed all of them.",
+    "why_here": "This lives in a data file rather than in tier_resolve.py so the order can be re-measured and edited without touching code -- and so that every claim in it is dated and sourced rather than looking like a fact about models in general."
+  }
+}

@@ -1,7 +1,14 @@
 # Cross-agent routing — Claude, Cowork, Codex, Antigravity
 
 How the agent systems on one machine find each other and each other's models.
-**Every claim here was verified by a live call on 2026-08-08; receipts noted.**
+
+**Two kinds of claim live here, and they age differently.** What a *call*
+proved — latency, token cost, whether a bridge actually works — was measured on
+2026-08-08 and the receipt is noted inline. What a *listing* offers is a
+photograph, and those were re-read on 2026-09-23 through `agy models` and
+`scripts/codex_models.sh --list`; every model table below takes its names from
+one of those, or from a committed capture of one under `tests/fixtures/`. A
+listing is not a call: only a real request proves a model accepts work.
 
 ---
 
@@ -13,8 +20,9 @@ you reach a model your own harness doesn't offer.
 | System | CLI | Reaches |
 |---|---|---|
 | **Claude Code / Cowork** | `claude` | Claude tiers (Opus/Sonnet/Haiku) + any Anthropic-compatible endpoint |
-| **Codex** | `codex` | 7 OpenAI models + **local models via `--oss`** |
-| **Antigravity** | `agy` | **Gemini 3.6/3.5 Flash, Gemini 3.1 Pro, Claude Sonnet 4.6, Claude Opus 4.6, GPT-OSS 120B** |
+| **Codex** | `codex` | the slugs `scripts/codex_models.sh --list` prints — **6** on 2026-09-23 — + **local models via `--oss`** |
+| **Ollama daemon** | HTTP at `http://[::1]:11434` | two halves in one listing: this machine's models (plain tags, free, private) and **Ollama Cloud** models (`:cloud` tags, somebody else's metal, billed per token to your Ollama credit) |
+| **Antigravity** | `agy` | **Gemini 3.8/3.7/3.6 Flash, Gemini 3.1 Pro, Claude Sonnet 4.6, Claude Opus 4.6, GPT-OSS 120B** — the live list, 2026-09-23 |
 | **Selected local engine** | HTTP or native CLI | engine with the largest usable local model inventory |
 
 Antigravity is the only route to **Gemini** and to **GPT-OSS 120B**, and
@@ -43,6 +51,11 @@ agy agents     # lists agents
 **`agy models` is authoritative and free.** Codex has no equivalent — prefer
 Antigravity's when you need to know what's available.
 
+What it printed here on **2026-09-23** is committed as
+`tests/fixtures/agy-models-list.txt`: 14 ids, and the model tables in this file
+are keyed to it. Re-run the command before trusting a slug from it more than a
+month on.
+
 ### Headless calls
 
 ```bash
@@ -52,21 +65,30 @@ agy -p "prompt" --model gemini-3.6-flash-low
 *Verified: returned `ANTIGRAVITY-OK` in **4.5 s**, exit 0. Fastest backend on
 this machine — faster than Codex (34 s) and faster than a cold local model.*
 
-**All 11 models verified** with live calls on 2026-08-08 — every one exercised,
-not read off `agy models`:
+**All 11 models the list carried on 2026-08-08 were verified** with live calls
+that day — every one exercised, not read off `agy models`. The 8 that are still
+there on 2026-09-23, and their round trips:
 
 | Model | Round trip |
 |---|---|
 | `gemini-3.6-flash-low` / `-medium` / `-high` | 4–4.5 s |
-| `gemini-3.5-flash-low` / `-medium` | 4 s |
-| `gemini-3.5-flash-high` | 60 s (cold outlier; others were 4 s) |
 | `gemini-3.1-pro-low` / `-high` | 7 s |
 | `claude-sonnet-4-6` | 5 s |
 | `claude-opus-4-6-thinking` | **8 s** |
 | `gpt-oss-120b-medium` | 5 s |
 
+Three of the eleven are **gone from the live list** as of 2026-09-23: every
+`gemini-3.5-flash-*` tier. Their rows were removed rather than dated, because a
+latency table's whole use is telling you what to reach for now. Nothing here
+replaced them by guesswork either — the same listing now carries
+`gemini-3.7-flash-*` and `gemini-3.8-flash-*`, **newer tiers this file has
+never called**, so measure one before trusting it.
+
 Claude Opus 4.6 answering in 8 s **on a meter separate from Claude quota** is
-the single most useful fact here when Claude usage is running tight.
+the single most useful fact here when Claude usage is running tight. Both Claude
+ids are still offered: `agy models` printed them again on 2026-09-23, which is
+also why they are not treated as stale here while a *Claude CLI* model name of
+the same generation would be.
 
 The Gemini tiers are close enough in latency that the `-high`/`-medium`/`-low`
 suffix should be chosen on reasoning depth, not speed — the exception was one
@@ -295,7 +317,7 @@ first, or the call fails at runtime.
 
 ## 6. Skills are portable across harnesses
 
-All three harnesses use the same one-directory-per-skill shape, just in
+All four harnesses use the same one-directory-per-skill shape, just in
 different places:
 
 | Harness | Skills directory |
@@ -303,6 +325,14 @@ different places:
 | Claude Code / Cowork | `~/.claude/skills/` |
 | Codex | `~/.codex/skills/` (its own bundled skills sit under `.system/`) |
 | Antigravity | `~/.gemini/config/skills/` |
+| DeepSeek Harness | `$DSH_HOME/skills/`, falling back to `~/.dsh/skills/` |
+
+DeepSeek Harness is the one whose location a variable decides: its launcher sets
+`$DSH_HOME`, its own home-resolution package treats an empty or whitespace-only
+value as unset, and its skill provider resolves `<home>/skills` as the user root
+(`@deepseek-ai/dsh-skill-filesystem`), beside `<project>/.dsh/skills` and
+`~/.agents/skills`. A copy written to `~/.dsh` while the harness reads
+`$DSH_HOME/skills` is a copy nothing loads.
 
 Codex additionally reads `agents/openai.yaml` inside a skill, for its display
 name and whether it may self-invoke. A skill without one still loads there, but
@@ -314,12 +344,18 @@ relying on it. This file used to assert that `workflowwright` was already
 present in two harnesses "on this machine". It was in none of them, and the
 claim shipped to every other machine as fact.
 
-`install.py` handles all three:
+`install.py` handles all four:
 
 ```bash
 python3 install.py                 # auto-detect and install everywhere found
 python3 install.py --app codex     # or one at a time
+python3 install.py --app dsh       # DSH_HOME is read, not assumed
 ```
+
+`--skills-dir DIR` installs into `DIR/multi-model-routing` for a destination the
+list does not name — a throwaway home, a CI job, or a second copy you want
+somewhere specific. `--project DIR` and `--skills-dir DIR` are mutually
+exclusive, so neither can silently win.
 
 Install it in every harness you use. Routing advice only helps in the session
 that can read it — a skill that lives in one agent can't tell the others what
