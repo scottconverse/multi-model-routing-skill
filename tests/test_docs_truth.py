@@ -76,7 +76,6 @@ PROSE = (
     "SKILL.md",
     "README.md",
     "CONTRIBUTING.md",
-    "agents/openai.yaml",
     "docs/MANUAL.md",
     "docs/index.html",
     "docs/DISCUSSIONS_SEED.md",
@@ -115,10 +114,6 @@ ALLOWED = {
     ("references/codex.md", "gpt-5.5-level"):
         "a quality phrase built out of a live slug's version ('GPT-5.5-level "
         "quality'), not an id anything routes to",
-    ("SKILL.md", "qwen3.6:8b"):
-        "the plain-tag half of an illustrative pair, showing that the local and "
-        "cloud halves of the Ollama daemon differ only by tag; the daemon's "
-        "real ids are the ollama-tags captures",
     ("README.md", "qwen2.5:7b"):
         "an illustrative call_local.sh argument in a copy-paste example, not a "
         "claim about what this machine serves",
@@ -226,8 +221,14 @@ def tidy(token):
     return token.rstrip("*").rstrip("-") or "*"
 
 
+# The skill's own name starts with a model family ("claude-...") but names
+# this skill, not a model.
+OWN_NAME = json.loads(read(".claude-plugin/plugin.json"))["name"].lower()
+
+
 def candidates(text):
     """(token, in_backticks) for everything in `text` shaped like a model id."""
+    text = text.replace(OWN_NAME, " ").replace(OWN_NAME.upper(), " ")
     out = {}
     for m in FAMILY_RE.finditer(text):
         token = tidy(m.group(0))

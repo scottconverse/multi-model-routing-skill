@@ -1,85 +1,103 @@
-# multi-model-routing
+# CLAUDE Model Routing 1024
 
 **[Website](https://scottconverse.github.io/multi-model-routing-skill/) ·
 [Manual](./docs/MANUAL.md) · [SKILL.md](./SKILL.md) ·
 [Changelog](./CHANGELOG.md)**
 
-**Version: v0.3.10**
+**Version: v1.0.0**
 
-**This skill now lives inside WorkflowWright**, at `routing/` in
-[scottconverse/WorkflowWright](https://github.com/scottconverse/WorkflowWright):
-one repository, two skills, one gate. Nothing about the skill changed with the move.
-It is still complete on its own — its own `SKILL.md`, `references/`, `docs/`,
-installer and tests — so every install below still works exactly as written, and a
-clone of this directory is still a working copy of this skill. From a WorkflowWright
-checkout there is one thing to know: `python3 install.py` at the repository root
-installs *both* skills into every harness on the machine in one command, while
-`python3 routing/install.py` still installs only this one.
+`claude-model-routing-1024` is a skill for [Claude Code](https://claude.com/claude-code).
+It is Claude Code-specific. Claude Code is the host. It decides, for each step,
+whether to do the work itself, hand it to a Claude subagent at a chosen model
+and effort, or send it off the Claude meter. Other harnesses (Codex,
+Antigravity, DeepSeek Harness) will get their own skills. This one does not
+install into them.
 
-A [Claude Code](https://claude.com/claude-code) / Claude Cowork / Antigravity
-skill that routes batch and mechanical work across whatever model backends are
-actually available on the machine — the local LLM engine with the largest
-usable model inventory, Ollama Cloud (metered, per token, reached through the
-same local daemon), OpenCode Zen (free cloud models, no API key), the Codex CLI
-(OpenAI models), Antigravity (`agy`: Gemini, GPT-OSS 120B, and Claude 4.6 on a
-separate meter — `agy models` lists what it has today), and Claude itself —
-instead of defaulting everything to premium Claude usage.
+The backends it can reach, cheapest meter first:
+
+1. **Local model engine**: Ollama or LM Studio on this machine. Free and private.
+2. **OpenCode Zen**: free cloud models, no key, no account.
+3. **Ollama Cloud**: `:cloud` models behind the local Ollama daemon, billed per token.
+4. **Claude subagents**: on your Claude subscription, at a named model and effort.
+5. **Codex CLI**: your ChatGPT quota, and the usual second lineage for an audit.
+6. **Antigravity** (`agy`): Gemini, GPT-OSS 120B, and Claude on a separate meter.
+   `agy models` lists what it has today.
 
 Grunt work (log triage, bulk tagging, format conversion, first-draft
-docstrings, test-data generation, TODO sweeps — anything high-volume and
-mechanically checkable) is routed **cheapest meter first**: local, then
-OpenCode Zen (free), then the metered cloud tier, then the worker tier on your
-own subscription, with the planner tier reserved for architecture,
-security-sensitive work, and final review. Local output never ships
-unreviewed. Full routing rule, discovery protocol, and per-backend call
-instructions are in [`SKILL.md`](./SKILL.md).
+docstrings, test-data generation, TODO sweeps) goes to the cheapest backend
+that passes review. Planning, judgment and final review stay on the top Claude
+model. Output from a cheaper backend never ships unreviewed. The full rule and
+the per-backend calls are in [`SKILL.md`](./SKILL.md).
 
-**Four tiers, and they are vocabulary, not backends.** `planner`, `worker`,
-`cloud` and `local` each name an *intent* — how much capability a step needs
-and whose meter the call may spend — and the resolver answers each one with
-this machine's actual backend, model and endpoint:
+**Five tiers. They are vocabulary, not backends.** Each names an intent: how
+much capability a step needs and whose meter it may spend. The resolver
+answers each one with this machine's real backend, model, effort and endpoint.
+
+| Tier | Intent | Default | Meter |
+|---|---|---|---|
+| `planner` | plan, judge, audit, hard problems | Opus 5.5, effort high | Claude subscription |
+| `implementer` | everyday implementation | Sonnet 5.5, effort medium | Claude subscription |
+| `worker` | bounded coding and mechanical work | Haiku 5.5, effort xhigh for code | Claude subscription |
+| `cloud` | metered, somebody else's metal | an Ollama Cloud `:cloud` model | Ollama credit, per token |
+| `local` | free, private, this machine | what the local engine serves | nothing |
+
+The Claude defaults come from the owner's repository benchmark of 2026-10-24
+(4 tickets, strict acceptance). Model and effort are one choice: the same model
+at a different effort is a different worker with a different cost. Each default
+and its evidence is in
+[`references/tier-preferences.json`](./references/tier-preferences.json). Ask the
+resolver instead of guessing:
 
 ```bash
 python3 scripts/tier_resolve.py --tier all --json --no-smoke
 ```
 
 That command reads each source's own listing and spends nothing. A tier this
-machine cannot resolve is refused **by name**, with the fix, and never falls
-back to a default — a silent fall would spend a different meter and report a
-run that looks like success. OpenCode Zen and Antigravity are reachable and in
-no tier: name them explicitly.
+machine cannot resolve is refused by name, with the fix. It never falls back to
+a default, because a silent fallback would spend a different meter and still
+look like success. OpenCode Zen and Antigravity are reachable but in no tier:
+name them when only they fit.
 
-For local work, the **Local model engine** tier discovers the engines available
-on the machine,
-counts their reachable models, and uses the engine with the largest usable
-local model inventory. It does not assume a particular engine or provider.
+**Rank by cost per accepted item.** A cheap worker that fails review twice
+costs three calls. The skill keeps a receipt ledger, one JSON line per routed
+item in `routing-ledger.jsonl`, with the model, effort, tokens, retries,
+review passes and whether the item was accepted. A claim that a backend did
+work needs a receipt.
 
-Only local engines keep data on your machine. Everything else is
-somebody's cloud — including Claude — so the skill picks on **cost** and tells
-you to keep genuinely sensitive material local rather than pretending a
-"never use the cloud" rule it would violate on every call.
+**Escalate by diagnosis.** When output fails review, name the failure. Too
+shallow: same model, one effort step up. Beyond the model: the next model up.
+Context too big or lost: split the task or hand off with a packet. The packet
+holds the task, what was tried, the failing evidence and the files touched.
+
+**A second model audits only a named risk.** Codex is the usual second
+lineage. An audit with no named risk is spend without a question.
+
+Only local engines keep data on your machine. Everything else is somebody's
+cloud, Claude included. So the skill picks on cost and tells you to keep
+genuinely sensitive material local.
 
 ## The cloud tier is the same daemon, metered
 
 Ollama serves two kinds of model from one address, and the difference is in the
-tag, not the URL: a plain tag is local and free, and a `:cloud` tag runs on
-Ollama's hardware and bills **your Ollama credit per token**. Reach it at
-`http://[::1]:11434` — not `127.0.0.1:11434`, which is LM Studio's port here:
+tag, not the URL. A plain tag is local and free. A `:cloud` tag runs on
+Ollama's hardware and bills your Ollama credit per token. Ollama listens on
+`http://127.0.0.1:11434`. The resolver tries `127.0.0.1` first, then `[::1]`,
+and accepts an address only if its reply identifies Ollama. Another server on
+that port is rejected by name.
 
 ```bash
-CALL_LOCAL_DIALECT=openai scripts/call_local.sh \
-  http://[::1]:11434 deepseek-v4.1-flash:cloud "your prompt" 1024
+CALL_LOCAL_DIALECT=openai scripts/call_local.sh   http://127.0.0.1:11434 deepseek-v4.1-flash:cloud "your prompt" 1024
 ```
 
-Which model that tier picks is an **order, not a guess**:
+Which model that tier picks is an order, not a guess:
 [`references/tier-preferences.json`](./references/tier-preferences.json) lists
 the cloud models in order and every entry names its evidence, the dated coding
 run in
 [`docs/evidence/ollama-cloud-coding-2026-09-23.md`](./docs/evidence/ollama-cloud-coding-2026-09-23.md).
-The installed copy is yours to edit; re-measure before trusting an entry more
+The installed copy is yours to edit. Re-measure before trusting an entry more
 than a month old. The per-machine
 [`references/local-excludes`](./references/local-excludes.example) list filters
-only the daemon's *local* half, so no pattern in it excludes a `:cloud` model.
+only the daemon's local half, so no pattern in it excludes a `:cloud` model.
 
 ## Why the "never unreviewed" rule is load-bearing
 
@@ -94,64 +112,40 @@ Exact on mechanical work, inventive on judgment. That gap is the whole reason
 the ladder exists — a small local model isn't "worse AI" you tolerate to save
 money, it's a tool with one sharp edge and one blunt one.
 
-## Agents can drive each other
+## Claude Code can call other agents
 
-MCP is the common bus, and all three directions are verified on real hardware:
-Claude Code → Codex, Antigravity → Codex, and Codex → Chrome DevTools. So a
-Claude session can hand work to Codex as a native tool rather than shelling
-out. **Registration is per-agent, not global** — each harness keeps its own
-config. See [`references/cross-agent.md`](./references/cross-agent.md).
+MCP is the bus. `codex mcp-server` makes Codex an MCP server over stdio, so
+Claude Code can call it as a native tool instead of scraping stdout. Register
+it with the absolute path to the real executable, not a `.cmd` shim. A call
+through a bridge spends the callee's meter, so say which meter you are
+spending. See [`references/cross-agent.md`](./references/cross-agent.md).
 
 ## Install
 
-**Easiest — the installer.** It auto-detects Claude Code, Codex, Antigravity and
-DeepSeek Harness, installs into each one that is here, and creates your notes
-file from the template without ever overwriting an existing one:
+This skill is for Claude Code only. Other harnesses get their own skills. The
+installer copies the skill into Claude Code's skills directory and creates your
+notes file from the template. It never overwrites a notes file that exists.
 
 ```bash
 git clone https://github.com/scottconverse/multi-model-routing-skill.git
 cd multi-model-routing-skill
-python3 install.py            # --list to preview, --app claude|codex|antigravity|dsh,
-                              # --project DIR for one project, --skills-dir DIR for
-                              # any other destination
+python install.py                 # into ~/.claude/skills/claude-model-routing-1024
+python install.py --project DIR   # into DIR/.claude/skills for one project
+python install.py --list          # preview, change nothing
 ```
 
-### Or install by hand
+If an old `multi-model-routing` folder is in the same skills directory, the
+installer tells you to remove it by hand. It does not delete it.
 
-Skills are auto-discovered from two locations:
-
-- **Personal, all projects on this machine:** clone directly into
-  `~/.claude/skills/multi-model-routing` (the folder name must match
-  `multi-model-routing` — that's what `SKILL.md`'s `name:` field expects,
-  independent of what this repo happens to be called on GitHub).
-
-  ```bash
-  git clone https://github.com/scottconverse/multi-model-routing-skill.git \
-    ~/.claude/skills/multi-model-routing
-  ```
-
-- **One project only:** clone into that project's `.claude/skills/multi-model-routing`
-  instead. Most people want the personal install above — it's what makes the
-  skill "general," applying across every project you touch on that machine.
-
-Then create your machine's notes file, which the skill reads on startup:
-
-```bash
-cp references/local-notes.example.md references/local-notes.md
-```
-
-That copy is git-ignored on purpose. It records your hardware, install paths
-and quota state — facts about one machine that have no business in version
-control — so `git status` stays clean and no stray commit can publish them.
-
-To use it on a second machine, repeat the clone and the copy there. There's no
-sync mechanism beyond git — `git pull` inside the installed folder picks up
-updates, and your `local-notes.md` is untouched by it.
+Your notes file, `references/local-notes.md`, holds one machine's facts:
+hardware, CLI paths, quota. It is git-ignored on purpose, so `git status`
+stays clean and no stray commit can publish it. To use the skill on a second
+machine, install there too. Re-run `python install.py` to update.
 
 ## Uninstall
 
 ```bash
-python3 install.py --uninstall          # add --list to preview
+python install.py --uninstall          # add --list to preview
 ```
 
 Your `local-notes.md` is preserved beside where the skill was, and the path is
@@ -193,7 +187,7 @@ size against free RAM before treating a high score as a local option.
 for stdin, or `file:PATH`:
 
 ```bash
-cat big.log | scripts/call_local.sh http://localhost:11434 qwen2.5:7b - 2048
+cat big.log | scripts/call_local.sh http://127.0.0.1:11434 qwen2.5:7b - 2048
 ```
 
 `CALL_LOCAL_DIALECT=auto|anthropic|openai` picks the API dialect. `auto` probes
@@ -215,7 +209,7 @@ LAN serving a model that won't fit in your RAM. Ask the user for a remote URL;
 do not scan the network for one.
 
 ⚠️ A remote endpoint is **not private**. The privacy property comes from
-`localhost`, not from the word "local" — treat any non-localhost URL like a
+`localhost`, not from the word "local" - treat any non-localhost URL like a
 third-party cloud backend.
 
 ## What's in here
@@ -225,7 +219,7 @@ SKILL.md                    the skill itself — read this first
 scripts/call_local.sh       calls a compatible local-engine endpoint, with
                              Anthropic/OpenAI dialect fallback and a stderr
                              "receipt" line for evidence
-scripts/tier_resolve.py     answers what each of the four tiers resolves TO on
+scripts/tier_resolve.py     answers what each of the five tiers resolves TO on
                              this machine, from each source's own listing, with
                              no probe and no spend. WorkflowWright's scaffolder
                              calls it too, so a spec's tier and a live session
@@ -241,9 +235,8 @@ references/codex.md         Codex: model selection BY CAPABILITY (not by
 references/cross-agent.md   how Claude Code, Codex and Antigravity find each
                              other and each other's models; the MCP bridges,
                              all verified end to end
-references/benchmarks.md   grounding tier assignments in Artificial Analysis
-                             indices, and how to QUERY them rather than
-                             recall them
+references/benchmarks.md   grounding tier assignments in benchmark data, and
+                             how to QUERY it rather than recall it
 references/local-backends.md  local endpoint requirements, model inventory,
                              capability checks, and RAM limits
 references/local-notes.example.md
@@ -289,21 +282,14 @@ docs/evidence/              the dated measurements the shipped preferences and
                              price estimates are sourced from
 docs/index.html             the landing page, published via GitHub Pages
 CHANGELOG.md                what changed, and why
-install.py                  installs the skill into Claude Code and/or
-                             Antigravity; --list for a dry run
+install.py                  installs the skill into Claude Code (personal
+                             or --project); --list for a dry run
 CONTRIBUTING.md             the evidence rule: claims are backed by a run
 docs/DISCUSSIONS_SEED.md    six open questions from building this
 ```
 
-This skill now lives in a larger repository, under `routing/`, and its checks --
-the six suites, shellcheck, the exec-bit and LF guards, the guard that the
-private notes file is never committed -- moved with it into that repository's
-single gate, `scripts/gate.py`, run from the repository root. That is also where
-CI lives now (`.github/workflows/test.yml`); there is no `routing/.github/`.
-
-Local development here uses the repository root:
-`python scripts/gate.py`, or `python routing/tests/test_call_local.py` for one
-suite on its own.
+Run the suites from the repository root, for example
+`python -X utf8 tests/test_docs_truth.py` and `python -X utf8 tests/test_install.py`.
 
 ## Requirements
 

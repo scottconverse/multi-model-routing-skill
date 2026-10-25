@@ -63,11 +63,14 @@ from whatever's already in context?
 
 ## 6. Which model for which job, and how would we know?
 
-This repo routes bulk work to `gpt-5.6-luna`, interactive edits to
-`gpt-5.3-codex-spark`, and reviews to `gpt-5.6-sol`, largely from published
-benchmarks plus a little local testing. Two findings reversed the obvious
-choice: Terra burns ~2.7x Sol's output tokens on long agentic runs for *fewer*
-completions, and Luna's long-context recall collapses to ~41%.
+This repo picks a Claude model and effort per job (Haiku 5.5 at xhigh for
+bounded code, Sonnet 5.5 at medium for everyday work, Opus 5.5 at high for hard
+problems) from one repository benchmark of 4 tickets with strict acceptance.
+For Codex it picks by role, and `references/codex.md` has the roles and the
+two cost traps that reversed the obvious choice. Run
+`scripts/codex_models.sh --list` for today's slugs.
 
-What's a cheap, repeatable way to validate routing choices per machine, rather
-than trusting a leaderboard from three months ago?
+Four tickets is a small sample, and the answer is tied to one repository on one
+day. What's a cheap, repeatable way to validate routing choices per machine,
+rather than trusting a leaderboard from three months ago? Does cost per
+accepted item, from a receipt ledger, settle it?

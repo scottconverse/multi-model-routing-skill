@@ -1,7 +1,7 @@
 {
-  "name": "multi-model-routing",
-  "description": "Route batch and mechanical work across whatever model backends are actually available on the machine -- local engines, OpenCode Zen, Codex, Antigravity and Claude -- cheapest meter first, with local output never shipped unreviewed.",
-  "version": "0.3.10",
+  "name": "claude-model-routing-1024",
+  "description": "Claude Code skill: route batch and mechanical work to cheaper models and backends available on the machine -- local engines, OpenCode Zen and other reachable models -- cheapest meter first, with output never shipped unreviewed.",
+  "version": "1.0.0",
   "author": {
     "name": "Scott Converse"
   },

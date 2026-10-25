@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 INSTALL = ROOT / "install.py"
-SKILL = "multi-model-routing"
+SKILL = "claude-model-routing-1024"
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from bash_for_tests import find_bash as _find_bash  # noqa: E402
@@ -570,7 +570,7 @@ missing = sorted(rel for rel in installer.PAYLOAD if not (ROOT / rel).is_file())
 check("every PAYLOAD entry exists in the repo", not missing, f"{missing}")
 
 # ── a destination that is not a harness at all: --skills-dir ─────────────────
-# TARGETS is four fixed ~ paths (DSH_HOME aside), so without this there is no way
+# TARGETS is one fixed ~ path, so without this there is no way
 # to install into a throwaway home, a CI job, or a harness TARGETS has never heard
 # of -- which is what the wrapper at the repo root needs in order to put both
 # layers into one harness, and what a proof that a harness reads a directory needs
@@ -579,7 +579,7 @@ check("every PAYLOAD entry exists in the repo", not missing, f"{missing}")
 # --project, so passing both cannot end with one of them silently winning.
 with tempfile.TemporaryDirectory() as td:
     t = pathlib.Path(td)
-    throwaway = t / "wfw-harness-codex"
+    throwaway = t / "my-throwaway-skills"
     r = run("--skills-dir", str(throwaway))
     landed = throwaway / SKILL / "SKILL.md"
     check("--skills-dir installs into DIR/<skill>, not DIR/.claude/skills",
@@ -600,9 +600,7 @@ with tempfile.TemporaryDirectory() as td:
 # "Claude Code reads ~/.claude/skills" is only checkable against the machine's own
 # home resolution, so this runs the installer in a subprocess with a relocated
 # home: whatever it writes under a fake USERPROFILE is what it would write under
-# the real one. Note what it therefore CANNOT do -- touch ~/.claude, ~/.codex or
-# ~/.gemini -- which is why this suite is safe to run on a machine that has all
-# three installed. Measured: Path.home() is USERPROFILE on Windows and $HOME
+# the real one. Note what it therefore CANNOT do -- touch the real ~/.claude -- which is why this suite is safe to run. Measured: Path.home() is USERPROFILE on Windows and $HOME
 # elsewhere, so both are set.
 #
 # One app per subprocess, so a failure names the target it is about instead of
@@ -624,11 +622,16 @@ with tempfile.TemporaryDirectory() as td:
     check("--app claude follows a relocated home (USERPROFILE)",
           rc == 0 and claude_md.is_file(),
           f"exit {rc}; found={sorted(p.as_posix() for p in fake_home.rglob('SKILL.md'))} {out.strip()[-160:]}")
-    rc, out = relocated("dsh", {**fake_env, "DSH_HOME": str(dsh_home)})
-    dsh_md = dsh_home / "skills" / SKILL / "SKILL.md"
-    check("--app dsh follows DSH_HOME",
-          rc == 0 and dsh_md.is_file(),
-          f"exit {rc}; found={sorted(p.as_posix() for p in dsh_home.rglob('SKILL.md'))} {out.strip()[-160:]}")
+    old = fake_home / ".claude" / "skills" / "multi-model-routing"
+    old.mkdir(parents=True)
+    (old / "SKILL.md").write_text("old", encoding="utf-8")
+    rc, out = relocated("claude", fake_env)
+    check("an old multi-model-routing folder is noted, never deleted",
+          rc == 0 and (old / "SKILL.md").is_file() and "remove the old folder by hand" in out,
+          f"exit {rc}; {out.strip()[-200:]}")
+    check("targets are Claude Code only",
+          sorted(installer.TARGETS) == ["claude"] and "agents/openai.yaml" not in installer.PAYLOAD,
+          f"{sorted(installer.TARGETS)}")
 
 # ── install() must prune files left by an older version ──────────────────────
 with tempfile.TemporaryDirectory() as td:

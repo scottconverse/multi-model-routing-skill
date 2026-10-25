@@ -7,13 +7,15 @@ A tier names an INTENT. This script answers "on THIS machine, right now, what
 does that intent mean" -- and it answers with its reasons, because a resolution
 nobody can audit is the same thing as a hard-coded list wearing a costume.
 
-    python scripts/tier_resolve.py --tier all             # all four, human text
+    python scripts/tier_resolve.py --tier all             # all five, human text
     python scripts/tier_resolve.py --tier cloud --json    # one tier, machine text
     python scripts/tier_resolve.py --tier all --json --no-smoke
 
-The four tiers:
-    planner  plan, coordinate, audit, push   Claude, then Codex
-    worker   coding and mechanical work      Claude, then Codex
+The five tiers:
+    planner      plan, coordinate, audit, push   Claude, then Codex
+    implementer  ordinary implementation work    Claude Sonnet (same subscription
+                                                 meter as planner; Claude only)
+    worker       coding and mechanical bulk      Claude, then Codex
     cloud    metered, someone else's metal   Ollama <name>:cloud
     local    free, private, this machine     LM Studio, local Ollama
 
@@ -78,10 +80,18 @@ the rule it replaces was "smallest published parameter count", which picked a
 model that fixed 2 of 7 measured bugs over ones that fixed 7.
 
 Endpoints (documented, not discovered -- the two engines are found by their
-well-known local ports, and routing's own rule is that Ollama is reached at
-[::1], never 127.0.0.1):
+well-known local ports). Which loopback address Ollama answers on is a fact about
+THIS machine and has differed between machines (2026-10-24 here: 127.0.0.1:11434
+is Ollama and [::1]:11434 refuses), so the address is not hard-coded: the
+candidates are tried in order -- http://127.0.0.1:11434, then http://[::1]:11434
+-- and one is accepted ONLY when its reply identifies it as Ollama (/api/version
+returns {"version": ...}, or /api/tags has Ollama's shape). An address that
+refuses, or answers as something else (LM Studio, any other server), is rejected
+and the record says which and why. If none is Ollama the cloud and local tiers
+refuse by name; nothing falls back silently.
 
-    TIER_OLLAMA_BASE      default http://[::1]:11434
+    TIER_OLLAMA_BASE      explicit override: the ONLY candidate when set (it is
+                          still checked for being Ollama). Default: the two above
     TIER_LMSTUDIO_BASE    default http://127.0.0.1:1234
     WORKFLOW_BASH         the bash that runs scripts/call_local.sh for a smoke
                           probe, when the one on PATH cannot read this tree
@@ -89,7 +99,7 @@ well-known local ports, and routing's own rule is that Ollama is reached at
 The override, one per tier, and the only candidate when it is set:
 
     WORKFLOW_TIER_PLANNER=backend=claude,model=opus
-    WORKFLOW_TIER_CLOUD=backend=openai-compat,model=gpt-oss:20b-cloud,endpoint=http://[::1]:11434
+    WORKFLOW_TIER_CLOUD=backend=openai-compat,model=gpt-oss:20b-cloud,endpoint=http://127.0.0.1:11434
 
     Comma-separated key=value pairs -- not a colon-separated triple, because
     both the model names and the URLs carry colons (`gpt-oss:20b-cloud`,
@@ -137,15 +147,20 @@ import sys
 import urllib.error
 import urllib.request
 
-TIERS = ("planner", "worker", "cloud", "local")
+TIERS = ("planner", "implementer", "worker", "cloud", "local")
 
-# The two local engines are found by port, not by asking: these are the ports
-# routing's own docs name, and Ollama's is the IPv6 loopback on purpose
-# (PROJECT-BRIEF rule 7 -- never 127.0.0.1 for Ollama).
+# The two local engines are found by port, not by asking. LM Studio has one
+# default address. Ollama has an ORDERED list of candidates, because which
+# loopback it answers on differs by machine and an older note that hard-coded
+# [::1] (on the belief that 127.0.0.1:11434 was LM Studio's) is wrong here: an
+# address is accepted only when its reply identifies it as Ollama
+# (see _ollama_address).
+OLLAMA_CANDIDATES = ("http://127.0.0.1:11434", "http://[::1]:11434")
 DEFAULT_ENDPOINTS = {
-    "ollama": "http://[::1]:11434",
+    "ollama": OLLAMA_CANDIDATES[0],
     "lmstudio": "http://127.0.0.1:1234",
 }
+ADDRESS_TIMEOUT = 3           # a loopback that cannot answer in this long is not Ollama
 ENDPOINT_ENV = {"ollama": "TIER_OLLAMA_BASE", "lmstudio": "TIER_LMSTUDIO_BASE"}
 
 # One source per discovery mechanism. The key is also the DISCOVERY_CALLS key,
@@ -174,6 +189,9 @@ BACKEND_OF_SOURCE = {"claude-help": "claude", "codex-list": "codex",
 # list, and inventing a better order here would be a guess with a source.
 TIER_SOURCES = {
     "planner": (("claude-help", ("fable", "opus")), ("codex-list", None)),
+    # implementer: ordinary implementation work, Claude Sonnet only -- the same
+    # discovery source and subscription meter as planner/worker, no Codex.
+    "implementer": (("claude-help", ("sonnet",)),),
     "worker": (("claude-help", ("sonnet", "haiku")), ("codex-list", ("sol", "luna"))),
 }
 
@@ -216,7 +234,7 @@ NOT_PROVED = (
 # --------------------------------------------------------------- probe state
 # Both caches are in-process and keyed on the environment, for the same reason
 # scaffold_workflow's _PROVED_SHELL is: a spec with twenty agent nodes must
-# resolve four tiers once, not eighty times. DISCOVERY_CALLS counts real probes,
+# resolve five tiers once, not eighty times. DISCOVERY_CALLS counts real probes,
 # which is the only way to see a cache from outside it.
 DISCOVERY_CALLS: dict = {}
 _INVENTORY: dict = {}
@@ -230,6 +248,7 @@ def reset():
     _INVENTORY.clear()
     _RESOLVED.clear()
     _BASH.clear()
+    _OLLAMA_ADDR.clear()
 
 
 class UsageError(Exception):
@@ -237,13 +256,108 @@ class UsageError(Exception):
 
 
 # ------------------------------------------------------------------- helpers
+_OLLAMA_ADDR: dict = {}
+
+
+def _http_get(url, timeout):
+    """GET a URL, return the body text. Separate so tests can replace the network."""
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def _is_ollama_reply(base):
+    """(True, how) when `base` identifies itself as Ollama, else (False, why-not).
+
+    Evidence, in order: /api/version returning a JSON object with a string
+    "version" (Ollama's own endpoint); else /api/tags returning {"models": [...]}
+    whose entries carry Ollama's fields (name plus digest/modified_at/details).
+    A refused connection, an HTTP error, a non-JSON body or another server's
+    JSON is a rejection with its reason -- never a guess.
+    """
+    reasons = []
+    try:
+        doc = json.loads(_http_get(base + "/api/version", ADDRESS_TIMEOUT))
+        if isinstance(doc, dict) and isinstance(doc.get("version"), str):
+            return True, "/api/version answered a version object (" + doc["version"] + ")"
+        reasons.append("/api/version answered JSON with no 'version' string")
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        reasons.append(f"/api/version: {getattr(e, 'reason', e)}")
+    try:
+        doc = json.loads(_http_get(base + "/api/tags", ADDRESS_TIMEOUT))
+        models = doc.get("models") if isinstance(doc, dict) else None
+        if isinstance(models, list) and models and all(
+                isinstance(m, dict) and m.get("name")
+                and any(k in m for k in ("digest", "modified_at", "details"))
+                for m in models):
+            return True, "/api/tags has Ollama's shape (name + digest/modified_at/details)"
+        reasons.append("/api/tags did not have Ollama's shape")
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        reasons.append(f"/api/tags: {getattr(e, 'reason', e)}")
+    return False, "; ".join(reasons)
+
+
+def _ollama_address(environ):
+    """{"used", "mode", "tried", "why"} for Ollama's address, cached per environment.
+
+    Fixture mode (TIER_FIXTURE_OLLAMA_TAGS set) probes nothing: the address is the
+    override or the first candidate and the record says so. Live, each candidate
+    is asked in order and the first that identifies itself as Ollama is used;
+    every other candidate is kept with its reason for being rejected.
+    """
+    override = (environ.get(ENDPOINT_ENV["ollama"]) or "").rstrip("/")
+    fixture = bool(environ.get(FIXTURE_ENV["ollama-tags"]))
+    key = (override, fixture)
+    if key in _OLLAMA_ADDR:
+        return _OLLAMA_ADDR[key]
+    cands = [override] if override else list(OLLAMA_CANDIDATES)
+    if fixture:
+        res = {"used": cands[0], "mode": "fixture", "tried": [],
+               "why": f"no address was probed: the Ollama inventory is a fixture "
+                      f"({FIXTURE_ENV['ollama-tags']}), so {cands[0]} is only the "
+                      f"address a record names"}
+    else:
+        tried, used = [], None
+        for base in cands:
+            if used is not None:
+                tried.append({"address": base, "accepted": False,
+                              "why": f"not probed: {used} was accepted first"})
+                continue
+            ok, why = _is_ollama_reply(base)
+            if ok:
+                used = base
+                tried.append({"address": base, "accepted": True,
+                              "why": f"accepted: {why}"})
+            else:
+                tried.append({"address": base, "accepted": False,
+                              "why": f"rejected: {why}"})
+        src = ("TIER_OLLAMA_BASE, the only candidate" if override
+               else "the default candidates, tried in order")
+        detail = "; ".join(f"{t['address']}: {t['why']}" for t in tried)
+        if used:
+            res = {"used": used, "mode": "live", "tried": tried,
+                   "why": f"{used} is Ollama ({src}) -- {detail}"}
+        else:
+            res = {"used": None, "mode": "live", "tried": tried,
+                   "why": f"no candidate address is Ollama ({src}) -- {detail}"}
+    _OLLAMA_ADDR[key] = res
+    return res
+
+
 def _endpoint(environ, engine):
+    if engine == "ollama":
+        res = _ollama_address(environ)
+        return res["used"] or (environ.get(ENDPOINT_ENV["ollama"])
+                               or OLLAMA_CANDIDATES[0]).rstrip("/")
     return (environ.get(ENDPOINT_ENV[engine]) or DEFAULT_ENDPOINTS[engine]).rstrip("/")
 
 
 def _probe_text(source, environ):
-    return SOURCES[source].format(ollama=_endpoint(environ, "ollama"),
-                                  lmstudio=_endpoint(environ, "lmstudio"))
+    text = SOURCES[source]
+    if "{ollama}" in text:
+        text = text.replace("{ollama}", _endpoint(environ, "ollama"))
+    if "{lmstudio}" in text:
+        text = text.replace("{lmstudio}", _endpoint(environ, "lmstudio"))
+    return text
 
 
 def _where(source, environ):
@@ -431,9 +545,11 @@ def _preferences(tier, environ):
     prefs = []
     for entry in entries:
         if isinstance(entry, dict) and entry.get("name"):
+            eff = entry.get("effort")
             prefs.append({"name": str(entry["name"]),
                           "source": str(entry.get("source") or "no source given"),
-                          "date": str(entry.get("date") or "undated")})
+                          "date": str(entry.get("date") or "undated"),
+                          "effort": str(eff) if eff not in (None, "") else None})
     unnamed = len(entries) - len(prefs)
     if unnamed:
         return [], phrase, (f"{unnamed} of its {len(entries)} entr(ies) for the "
@@ -471,9 +587,11 @@ def _preference_order(rows, tier, environ, fallback):
             if row["model"] in rank or not _pref_match(row["model"], pref["name"]):
                 continue
             rank[row["model"]] = pos
+            row["effort"] = pref["effort"]
             row["preference_why"] = (
                 f"{phrase} names {pref['name']!r} #{pos} for the {tier} tier "
-                f"(sourced: {pref['source']}; dated {pref['date']})")
+                f"(sourced: {pref['source']}; dated {pref['date']}; effort "
+                f"{pref['effort'] or 'not set'})")
     if rank:
         cands.sort(key=lambda r: rank.get(r["model"], len(prefs) + 1))
         return cands + rest, problem
@@ -637,7 +755,7 @@ def _inventory(source, environ):
     shape it would then have to keep in step with.
     """
     key = (source, environ.get(FIXTURE_ENV[source]),
-           _endpoint(environ, "ollama"), _endpoint(environ, "lmstudio"),
+           environ.get(ENDPOINT_ENV["ollama"]), environ.get(ENDPOINT_ENV["lmstudio"]),
            environ.get("PATH"), environ.get("WORKFLOW_BASH"))
     if key in _INVENTORY:
         return _INVENTORY[key]
@@ -699,12 +817,15 @@ def _inventory(source, environ):
 
     if source in ("ollama-tags", "lmstudio-models"):
         engine = "ollama" if source == "ollama-tags" else "lmstudio"
+        if engine == "ollama" and live:
+            addr = _ollama_address(environ)
+            if not addr["used"]:
+                return keep((False, [], addr["why"]))
         url = _endpoint(environ, engine) + \
             ("/api/tags" if source == "ollama-tags" else "/v1/models")
         if live:
             try:
-                with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT) as r:
-                    text = r.read().decode("utf-8", "replace")
+                text = _http_get(url, PROBE_TIMEOUT)
             except (urllib.error.URLError, OSError, ValueError) as e:
                 return keep((False, [], f"{url} did not answer: {e}"))
         field = "models" if source == "ollama-tags" else "data"
@@ -725,7 +846,8 @@ def _candidate(target, backend, model, why, source, **extra):
     """One candidate row. The shape is fixed here so no builder invents its own."""
     row = {"target": target, "backend": backend, "model": model, "source": source,
            "endpoint": None, "cloud": False, "engine": None, "dialect": None,
-           "price_key": None, "entry": None, "verdict": "candidate", "why": why}
+           "price_key": None, "entry": None, "effort": None,
+           "verdict": "candidate", "why": why}
     row.update(extra)
     return row
 
@@ -997,6 +1119,12 @@ def _candidates_for(tier, environ):
         got, note = _cli_candidates(source, hints, environ)
         rows += got
         notes.append(note)
+    rows, problem = _preference_order(
+        rows, tier, environ,
+        fallback=("the tier's role order decided (TIER_SOURCES), then the "
+                  "vendor's own order"))
+    if problem:
+        notes.append(f"no {tier} preference could be applied: {problem}")
     return rows, notes, probes
 
 
@@ -1145,7 +1273,7 @@ def _meter(backend, endpoint, cloud, environ):
 def _parse_override(tier, environ):
     """(fields, None) for this tier's override, or (None, None) if it is unset.
 
-    Raises UsageError for anything malformed, so the CLI can validate ALL four
+    Raises UsageError for anything malformed, so the CLI can validate ALL five
     before probing: a typo in an environment variable must not cost a smoke call.
     """
     var = f"WORKFLOW_TIER_{tier.upper()}"
@@ -1176,7 +1304,7 @@ def _parse_override(tier, environ):
         raise UsageError(f"{var} must name a model as well as a backend")
     if fields["backend"] == "openai-compat" and not fields.get("endpoint"):
         raise UsageError(f"{var} uses the openai-compat backend, which needs an "
-                         f"endpoint: endpoint=http://[::1]:11434")
+                         f"endpoint: endpoint=http://127.0.0.1:11434")
     return fields, var
 
 
@@ -1243,7 +1371,7 @@ def _override_candidate(tier, fields, environ):
 def resolve_tier(tier, environ=None, smoke=True, paid=False):
     """The record for one tier. Cached per environment."""
     if tier not in TIERS:
-        raise UsageError(f"unknown tier {tier!r}; the four are " + ", ".join(TIERS))
+        raise UsageError(f"unknown tier {tier!r}; the five are " + ", ".join(TIERS))
     if environ is None:
         environ = os.environ
     key = (tier, _env_key(environ, smoke, paid))
@@ -1289,7 +1417,8 @@ def resolve_tier(tier, environ=None, smoke=True, paid=False):
 
     record = {"tier": tier, "override": bool(fields), "refused": False,
               "backend": None, "model": None, "endpoint": None, "dialect": None,
-              "meter": None, "price_key": None, "proved": False, "evidence": None,
+              "meter": None, "price_key": None, "effort": None, "proved": False,
+              "evidence": None,
               "source": None, "why": "", "candidates": [], "probes": probes,
               # Every source's note, kept even when the tier resolves: an engine
               # with nothing usable is part of the answer (this machine's Ollama
@@ -1308,7 +1437,8 @@ def resolve_tier(tier, environ=None, smoke=True, paid=False):
         record.update({
             "backend": winner["backend"], "model": winner["model"],
             "endpoint": winner["endpoint"], "dialect": winner["dialect"],
-            "price_key": winner["price_key"], "proved": winner["proved"],
+            "price_key": winner["price_key"], "effort": winner.get("effort"),
+            "proved": winner["proved"],
             "evidence": winner["evidence"],
             "source": _where(winner_source, environ),
             "meter": _meter(winner["backend"], winner["endpoint"],
@@ -1333,6 +1463,12 @@ def resolve_tier(tier, environ=None, smoke=True, paid=False):
         record["not_proved"] = [f"nothing: the {tier} tier resolved nothing, so "
                                 f"there is no resolution to trust."]
 
+    if tier in ("cloud", "local") and not fields:
+        addr = _ollama_address(environ)
+        record["ollama_address"] = {"used": addr["used"], "mode": addr["mode"],
+                                    "tried": addr["tried"], "why": addr["why"]}
+        if addr["mode"] == "live":
+            record["notes"].append("ollama address: " + addr["why"])
     record["candidates"] = candidates
     _RESOLVED[key] = record
     return record
@@ -1392,6 +1528,9 @@ def _fix(tier, environ):
                 "model (ollama pull llama3.2), or name one yourself: "
                 "WORKFLOW_TIER_LOCAL=backend=openai-compat,model=<name>,"
                 "endpoint=" + _endpoint(environ, "lmstudio"))
+    if tier == "implementer":
+        return ("install and log in to the claude CLI, or name a target yourself: "
+                "WORKFLOW_TIER_IMPLEMENTER=backend=claude,model=sonnet")
     return (f"install and log in to the CLI this tier wants (Codex: npm i -g "
             f"@openai/codex; Claude: the claude CLI), or name a target yourself: "
             f"WORKFLOW_TIER_{tier.upper()}=backend=claude,model=opus")
@@ -1412,7 +1551,7 @@ def _text(record):
         lines.append(f"  missing: {record['missing']}")
         lines.append(f"  fix:     {record['fix']}")
     else:
-        for key in ("endpoint", "dialect", "price_key"):
+        for key in ("endpoint", "dialect", "price_key", "effort"):
             if record.get(key):
                 lines.append(f"  {key}: {record[key]}")
     if record["candidates"]:
@@ -1448,7 +1587,10 @@ def _parse_args(argv):
   WORKFLOW_TIER_<NAME>   backend=...,model=...,endpoint=...  (see below)
   TIER_FIXTURE_CLAUDE_HELP / _CODEX_LIST / _OLLAMA_TAGS / _LMSTUDIO_MODELS
                          read that source from a file instead of probing it
-  TIER_OLLAMA_BASE       default http://[::1]:11434
+  TIER_OLLAMA_BASE       explicit Ollama address, the only candidate when set;
+                         default: try http://127.0.0.1:11434 then
+                         http://[::1]:11434, accepting one only if it answers
+                         as Ollama (/api/version or /api/tags)
   TIER_LMSTUDIO_BASE     default http://127.0.0.1:1234
   TIER_PREFERENCES       the per-tier preference file, default
                          references/tier-preferences.json (an order, not an
@@ -1462,7 +1604,7 @@ def _parse_args(argv):
 
 the override, one per tier, and the only candidate when it is set:
   WORKFLOW_TIER_PLANNER=backend=claude,model=opus
-  WORKFLOW_TIER_CLOUD=backend=openai-compat,model=gpt-oss:20b-cloud,endpoint=http://[::1]:11434
+  WORKFLOW_TIER_CLOUD=backend=openai-compat,model=gpt-oss:20b-cloud,endpoint=http://127.0.0.1:11434
   comma-separated key=value pairs, because model names and URLs both contain
   colons and any split on ":" would be a guess; keys: backend (required),
   model (required), endpoint (required for openai-compat)
@@ -1471,7 +1613,7 @@ exit: 0 every requested tier resolved, 1 a tier refused (named, with its fix),
       2 the command line or an override was malformed
 """)
     ap.add_argument("--tier", default="all",
-                    help="planner, worker, cloud, local, or all (default: all)")
+                    help="planner, implementer, worker, cloud, local, or all (default: all)")
     ap.add_argument("--json", action="store_true",
                     help="print one JSON document and nothing else on stdout")
     ap.add_argument("--no-smoke", action="store_true",
@@ -1487,7 +1629,7 @@ def main(argv=None):
     args = _parse_args(sys.argv[1:] if argv is None else argv)
     environ = os.environ
     if args.tier != "all" and args.tier not in TIERS:
-        print(f"tier_resolve: unknown --tier {args.tier!r}. The four are "
+        print(f"tier_resolve: unknown --tier {args.tier!r}. The five are "
               + ", ".join(TIERS) + ", or all.", file=sys.stderr)
         return 2
     tiers = list(TIERS) if args.tier == "all" else [args.tier]

@@ -2,7 +2,13 @@
 
 This reference keeps the local-model path engine-neutral. Do not assume a
 particular local LLM engine; use the engine discovery and model-inventory
-rules below with whatever is installed on the machine.
+rules below with whatever is installed on the machine. It is part of
+`claude-model-routing-1024`, the Claude Code routing skill.
+
+**Finding Ollama.** Ollama listens on `127.0.0.1:11434`. `scripts/tier_resolve.py`
+tries `127.0.0.1` first, then `[::1]`, and accepts an address only if its reply
+identifies Ollama. Another server on that port is rejected by name, never used.
+Don't assume the port belongs to a given engine; check what answered.
 
 ## 1. Discover the largest usable local inventory
 

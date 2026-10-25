@@ -1,12 +1,16 @@
-# Cross-agent routing — Claude, Cowork, Codex, Antigravity
+# Cross-agent routing — Claude Code, Codex, Antigravity
 
-How the agent systems on one machine find each other and each other's models.
+How Claude Code, the host this skill runs in, reaches the other agent systems
+on the machine and their models. Codex and Antigravity (`agy`) are backends
+Claude calls out to. If you are Codex or Antigravity running this skill, you are
+one of those backends: read the sections that describe your own CLI as
+reference, and read the rest as how Claude Code will call you.
 
 **Two kinds of claim live here, and they age differently.** What a *call*
 proved — latency, token cost, whether a bridge actually works — was measured on
 2026-08-08 and the receipt is noted inline. What a *listing* offers is a
-photograph, and those were re-read on 2026-09-23 through `agy models` and
-`scripts/codex_models.sh --list`; every model table below takes its names from
+photograph, and the Codex listing was re-read on 2026-10-24 through
+`scripts/codex_models.sh --list` and the Antigravity one on 2026-09-23 through `agy models`; every model table below takes its names from
 one of those, or from a committed capture of one under `tests/fixtures/`. A
 listing is not a call: only a real request proves a model accepts work.
 
@@ -20,26 +24,26 @@ you reach a model your own harness doesn't offer.
 | System | CLI | Reaches |
 |---|---|---|
 | **Claude Code / Cowork** | `claude` | Claude tiers (Opus/Sonnet/Haiku) + any Anthropic-compatible endpoint |
-| **Codex** | `codex` | the slugs `scripts/codex_models.sh --list` prints — **6** on 2026-09-23 — + **local models via `--oss`** |
-| **Ollama daemon** | HTTP at `http://[::1]:11434` | two halves in one listing: this machine's models (plain tags, free, private) and **Ollama Cloud** models (`:cloud` tags, somebody else's metal, billed per token to your Ollama credit) |
-| **Antigravity** | `agy` | **Gemini 3.8/3.7/3.6 Flash, Gemini 3.1 Pro, Claude Sonnet 4.6, Claude Opus 4.6, GPT-OSS 120B** — the live list, 2026-09-23 |
+| **Codex** | `codex` | the slugs `scripts/codex_models.sh --list` prints — **9** on 2026-10-24 (roles in [codex.md](./codex.md)) — + **local models via `--oss`** |
+| **Ollama daemon** | HTTP at `http://127.0.0.1:11434` | two halves in one listing: this machine's models (plain tags, free, private) and **Ollama Cloud** models (`:cloud` tags, somebody else's metal, billed per token to your Ollama credit) |
+| **Antigravity** | `agy` | whatever `agy models` prints today: Gemini tiers, GPT-OSS, and a second path to Claude models on a separate meter (Sep 23 capture: `tests/fixtures/agy-models-list.txt`) |
 | **Selected local engine** | HTTP or native CLI | engine with the largest usable local model inventory |
 
-Antigravity is the only route to **Gemini** and to **GPT-OSS 120B**, and
-it's a second, separately-billed path to Claude models. If Claude quota is
-tight, `agy --model claude-opus-4-6-thinking` is a different meter.
+On the Sep 23 listing Antigravity was the only route to **Gemini** and to
+**GPT-OSS**, and it offered a second, separately-billed path to Claude models.
+If Claude quota is tight, check whether `agy models` still lists a Claude model
+and use it as a different meter. Do not name one from memory.
 
 ---
 
 ## 2. Antigravity (`agy`)
 
-The CLI is **not on PATH**. It lives at:
-
-```
-C:\Users\scott\AppData\Local\agy\bin\agy.exe        (Windows)
-```
-
-A launcher also sits at `~/.gemini/antigravity-cli/bin/agentapi.bat`.
+Locate `agy` first: try it on PATH (`command -v agy` / `Get-Command agy`); if
+it is not there, ask the user where it is installed. Do not assume a path. An
+earlier version of this file hard-coded one machine's install path. On
+2026-10-24 neither `Get-Command agy` nor a 4-level search of `%LOCALAPPDATA%`
+and `~/.gemini` for `agy*.exe` found it, so that path was machine-specific and
+stale.
 
 ### Discovery — first-class, unlike Codex
 
@@ -48,12 +52,12 @@ agy models     # lists model IDs + display names
 agy agents     # lists agents
 ```
 
-**`agy models` is authoritative and free.** Codex has no equivalent — prefer
-Antigravity's when you need to know what's available.
+**`agy models` is authoritative and free.** Run it to learn what Antigravity
+offers, and do not treat any model name in this file as a current fact. Codex
+has no equivalent; its closest is the cache read by `codex_models.sh`.
 
-What it printed here on **2026-09-23** is committed as
-`tests/fixtures/agy-models-list.txt`: 14 ids, and the model tables in this file
-are keyed to it. Re-run the command before trusting a slug from it more than a
+What it printed on one machine on **2026-09-23** is committed as
+`tests/fixtures/agy-models-list.txt` (14 ids; a dated capture, not today's list). Re-run the command before trusting a slug from it more than a
 month on.
 
 ### Headless calls
@@ -73,8 +77,8 @@ there on 2026-09-23, and their round trips:
 |---|---|
 | `gemini-3.6-flash-low` / `-medium` / `-high` | 4–4.5 s |
 | `gemini-3.1-pro-low` / `-high` | 7 s |
-| `claude-sonnet-4-6` | 5 s |
-| `claude-opus-4-6-thinking` | **8 s** |
+| a Claude Sonnet-class model | 5 s |
+| a Claude Opus-class thinking model | **8 s** |
 | `gpt-oss-120b-medium` | 5 s |
 
 Three of the eleven are **gone from the live list** as of 2026-09-23: every
@@ -84,11 +88,9 @@ replaced them by guesswork either — the same listing now carries
 `gemini-3.7-flash-*` and `gemini-3.8-flash-*`, **newer tiers this file has
 never called**, so measure one before trusting it.
 
-Claude Opus 4.6 answering in 8 s **on a meter separate from Claude quota** is
-the single most useful fact here when Claude usage is running tight. Both Claude
-ids are still offered: `agy models` printed them again on 2026-09-23, which is
-also why they are not treated as stale here while a *Claude CLI* model name of
-the same generation would be.
+On that Sep 23 listing a Claude model answered in 8 s **on a meter separate
+from Claude quota**, useful when Claude usage is running tight. Whether
+`agy models` still offers one is a question for the live command.
 
 The Gemini tiers are close enough in latency that the `-high`/`-medium`/`-low`
 suffix should be chosen on reasoning depth, not speed — the exception was one
@@ -106,7 +108,7 @@ live list actually contains:
 | Bulk grunt work, high volume | a Flash `-low`/`-medium` tier | Cheapest, fastest (~4 s here), and the tier Google positions for exactly this. |
 | Work needing deeper reasoning, still routine | a Flash `-high` tier or Gemini Pro `-low` | One step up without paying Pro's full cost. |
 | Genuinely hard reasoning, multi-step | Gemini Pro `-high` | The deepest tier Antigravity reaches on the Gemini side. |
-| Claude-quality output, Claude quota tight | `claude-sonnet-4-6` or `claude-opus-4-6-thinking` | Same model family, **different meter** — the single most useful fact in this file when Claude usage is running tight. Opus-class in 8 s here. |
+| Claude-quality output, Claude quota tight | a Claude model, if `agy models` lists one | Same model family, **different meter**; useful when Claude usage is running tight. Confirm it is offered today. |
 | Free, open-weights, no quota concern at all | `gpt-oss-120b-*` | Zero cost on any meter; the only free tier this backend reaches. |
 
 This is a starting heuristic, not a locked mapping — it exists so a choice gets
@@ -154,7 +156,7 @@ codex exec --oss --local-provider <ENGINE> -m <MODEL> -s read-only \
 
 *Verified: returned `CODEX-OSS-OK`, 9,479 tokens, 2 m 11 s, **zero API cost**.*
 
-This gives you Codex's agent loop, tooling and sandboxing running on free local
+Claude Code can hand work to this; if you are Codex, it is your own `--oss` mode. It gives Codex's agent loop, tooling and sandboxing running on free local
 weights. Query the installed CLI's live help for accepted
 `--local-provider` values and pass the engine selected by the local inventory
 rule.
@@ -315,57 +317,36 @@ rather than new work. Budget one registration per agent you actually route to,
 and never assume a tool is present just because another agent has it — check
 first, or the call fails at runtime.
 
-## 6. Skills are portable across harnesses
+## 6. Where this skill is installed
 
-All four harnesses use the same one-directory-per-skill shape, just in
-different places:
+This skill is for Claude Code only. Each other harness gets its own routing
+skill, so nothing here installs into Codex, Antigravity or DeepSeek Harness.
 
-| Harness | Skills directory |
+| Install | Skills directory |
 |---|---|
-| Claude Code / Cowork | `~/.claude/skills/` |
-| Codex | `~/.codex/skills/` (its own bundled skills sit under `.system/`) |
-| Antigravity | `~/.gemini/config/skills/` |
-| DeepSeek Harness | `$DSH_HOME/skills/`, falling back to `~/.dsh/skills/` |
-
-DeepSeek Harness is the one whose location a variable decides: its launcher sets
-`$DSH_HOME`, its own home-resolution package treats an empty or whitespace-only
-value as unset, and its skill provider resolves `<home>/skills` as the user root
-(`@deepseek-ai/dsh-skill-filesystem`), beside `<project>/.dsh/skills` and
-`~/.agents/skills`. A copy written to `~/.dsh` while the harness reads
-`$DSH_HOME/skills` is a copy nothing loads.
-
-Codex additionally reads `agents/openai.yaml` inside a skill, for its display
-name and whether it may self-invoke. A skill without one still loads there, but
-carries no metadata and will not fire unless the user names it explicitly.
-
-⚠️ **Never assume a skill is installed because it is installed somewhere.**
-Each harness keeps its own copy and they drift — check the directory before
-relying on it. This file used to assert that `workflowwright` was already
-present in two harnesses "on this machine". It was in none of them, and the
-claim shipped to every other machine as fact.
-
-`install.py` handles all four:
+| Claude Code, user | `~/.claude/skills/claude-model-routing-1024/` |
+| Claude Code, one project | `<project>/.claude/skills/claude-model-routing-1024/` |
 
 ```bash
-python3 install.py                 # auto-detect and install everywhere found
-python3 install.py --app codex     # or one at a time
-python3 install.py --app dsh       # DSH_HOME is read, not assumed
+python3 install.py                 # ~/.claude/skills
+python3 install.py --project DIR   # DIR/.claude/skills
+python3 install.py --list          # show what would happen, change nothing
 ```
 
-`--skills-dir DIR` installs into `DIR/multi-model-routing` for a destination the
-list does not name — a throwaway home, a CI job, or a second copy you want
-somewhere specific. `--project DIR` and `--skills-dir DIR` are mutually
-exclusive, so neither can silently win.
+`--skills-dir DIR` installs into `DIR/claude-model-routing-1024` for a
+destination the list does not name, such as a throwaway home or a CI job.
+`--project DIR` and `--skills-dir DIR` are mutually exclusive, so neither can
+silently win. If an old `multi-model-routing` folder sits beside the new one,
+the installer says so and leaves it for you to remove.
 
-Install it in every harness you use. Routing advice only helps in the session
-that can read it — a skill that lives in one agent can't tell the others what
-they're allowed to route where.
+⚠️ **Never assume a skill is installed because it is installed somewhere.**
+Check the directory before relying on it. This file once asserted that
+`workflowwright` was present in two harnesses "on this machine". It was in
+none of them, and the claim shipped to every other machine as fact.
 
-Antigravity also has its own plugins, separate from skills, in
-`~/.gemini/config/plugins/`. Which plugins a machine carries — and whether that
-directory exists at all — varies per install, so list it rather than assuming:
-an earlier version of this file named three by hand, and none of them were
-present on the next machine it was read on.
+Antigravity has its own plugins, separate from skills, in
+`~/.gemini/config/plugins/`. Which plugins a machine carries varies per
+install, so list that directory rather than assuming.
 
 ---
 
@@ -377,5 +358,5 @@ present on the next machine it was read on.
 | Free bulk work | **local via `call_local.sh`** | no quota at all |
 | Free *agentic* work | **`codex --oss`** | agent loop on local weights — needs a thinking-capable model |
 | Gemini, or GPT-OSS 120B | **`agy`** | only local route to them |
-| Claude on a different meter | **`agy --model claude-opus-4-6-thinking`** | separate billing from your Claude quota |
-| Serious code review | **`codex review -m gpt-5.6-sol`** | see [codex.md](./codex.md) |
+| Claude on a different meter | **`agy --model <a Claude id from agy models>`** | separate billing from your Claude quota, if still offered |
+| Serious code review | **`codex review -c model="<slug>" --uncommitted`** | `codex review` rejects `-m` (its `--help` lists no such flag); pick the slug from [codex.md](./codex.md) |

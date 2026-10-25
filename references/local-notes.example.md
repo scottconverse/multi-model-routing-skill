@@ -36,18 +36,30 @@ a CLI path, a hardware limit), offer to record it there with today's date.
 
 ## Codex / OpenAI
 
-- *(no entries yet — run `codex doctor` for the active model and auth mode.
-  Choose models by capability, not by asking the user; see
-  `references/codex.md`. Record here only what you actually verify, with a
-  date — especially any model that turns out NOT to be reachable.)*
+- *(no entries yet - run `codex doctor` for the active model and auth mode.
+  Choose the model by role, as `references/codex.md` describes, and run
+  `scripts/codex_models.sh --list` for the slugs that exist today. Record here
+  only what you actually verify, with a date - especially any model that turns
+  out NOT to be reachable.)*
 
 ## Antigravity (`agy`)
 
-- *(no entries yet — the CLI is often NOT on PATH; on Windows look in
-  `%LOCALAPPDATA%\agy\bin\agy.exe`. Record the real path here. Run
-  `agy models` for the roster — it's free and first-class. Note that it
-  injects a large system prompt, so record the per-call input-token cost you
-  observe.)*
+- *(no entries yet - find `agy` on PATH, or ask the owner where it is, and
+  record the real path here. Run `agy models` for the roster - it's free and
+  first-class. Note that it injects a large system prompt, so record the
+  per-call input-token cost you observe.)*
+
+## Ollama
+
+- *(no entries yet - record the address that answered (the resolver tries
+  `127.0.0.1:11434`, then `[::1]:11434`, and accepts only a reply that
+  identifies Ollama), whether `:cloud` models are listed, and the date.)*
+
+## Claude subagents
+
+- *(no entries yet - record any model and effort you measured on this
+  machine's own work, with a date and the receipt behind it. The shipped
+  defaults are in `references/tier-preferences.json`.)*
 
 ## Hardware
 

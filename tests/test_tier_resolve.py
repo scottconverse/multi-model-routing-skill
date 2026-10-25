@@ -188,15 +188,15 @@ check("--tier all exits 0 when every tier resolves", p.returncode == 0,
       f"exit {p.returncode}: {p.stdout[:200]}")
 check("--json writes JSON and nothing else to stdout",
       p.stdout.strip().startswith("{") and json.loads(p.stdout) == doc)
-check("every one of the four tiers is present",
-      sorted(doc["tiers"]) == ["cloud", "local", "planner", "worker"],
+check("every one of the five tiers is present",
+      sorted(doc["tiers"]) == ["cloud", "implementer", "local", "planner", "worker"],
       f"{sorted(doc['tiers'])}")
 empty_why = [t for t, r in doc["tiers"].items() if not (r.get("why") or "").strip()]
 check("every tier carries a why, including the resolved ones", not empty_why,
       f"no why: {empty_why}")
 unresolved = [t for t, r in doc["tiers"].items()
               if not r.get("model") or not r.get("backend")]
-check("all four tiers resolve a backend and a model on this machine's fixtures",
+check("all five tiers resolve a backend and a model on this machine's fixtures",
       not unresolved, f"unresolved: {unresolved}")
 check("the fixture sources are reported as fixtures, not as live probes",
       all(r.get("source") == "fixture" for r in doc["tiers"].values()),
@@ -204,14 +204,26 @@ check("the fixture sources are reported as fixtures, not as live probes",
 
 # --- 4. planner and worker pick by ROLE, from what the CLIs actually offer ---
 planner, worker = doc["tiers"]["planner"], doc["tiers"]["worker"]
-check("planner resolves to Claude with the strongest alias the CLI names",
-      planner["backend"] == "claude" and planner["model"] == "fable",
+check("planner resolves to Claude opus: the shipped preference file orders it first",
+      planner["backend"] == "claude" and planner["model"] == "opus",
       f"{planner['backend']}/{planner['model']}")
-check("worker resolves to Claude sonnet, the role's mid-tier alias",
-      worker["backend"] == "claude" and worker["model"] == "sonnet",
+check("worker resolves to Claude haiku: the shipped preference file's measured pick",
+      worker["backend"] == "claude" and worker["model"] == "haiku",
       f"{worker['backend']}/{worker['model']}")
-check("the two capability tiers do not resolve to the same model",
-      planner["model"] != worker["model"])
+check("the capability tiers do not resolve to the same model",
+      len({planner["model"], doc["tiers"]["implementer"]["model"], worker["model"]}) == 3)
+
+# With NO preference file entries the roles' own order decides, which is what the
+# role-order checks below are about (a preference would otherwise reorder them).
+NO_PREFS_PATH = pathlib.Path(tempfile.mkdtemp(prefix="tier_resolve_nopref_")) / "none.json"
+NO_PREFS_PATH.write_text(json.dumps({"as_of": "2026-10-24", "preferences": {}}),
+                         encoding="utf-8")
+p, doc_np = js("all", environ=env(TIER_PREFERENCES=str(NO_PREFS_PATH)))
+planner_np, worker_np = doc_np["tiers"]["planner"], doc_np["tiers"]["worker"]
+check("with no preferences, planner is the role's first name the CLI offers: fable",
+      planner_np["model"] == "fable", planner_np["model"])
+check("with no preferences, worker is the role's first name the CLI offers: sonnet",
+      worker_np["model"] == "sonnet", worker_np["model"])
 
 # Codex is the second source for both capability tiers, and its names are matched
 # the same way: the role word is the slug's LAST SEGMENT, so `gpt-5.6-sol` is a
@@ -249,8 +261,9 @@ check("...and the dead Claude source is a rejected candidate in the record, not"
       any(c["verdict"] == "rejected" and "claude" in c["target"]
           for c in pl_c["candidates"]),
       str([(c["target"], c["verdict"]) for c in pl_c["candidates"]]))
+first_sol = next(s_ for s_ in codex_offered if s_.rsplit("-", 1)[-1] == "sol")
 check("worker's Codex candidates are the slugs its role names, by last segment",
-      wo_c["backend"] == "codex" and wo_c["model"] == "gpt-5.6-sol",
+      wo_c["backend"] == "codex" and wo_c["model"] == first_sol,
       f"{wo_c['backend']}/{wo_c['model']}")
 check("...and a Codex slug the role did NOT ask for (gpt-6-astra) is not a"
       " candidate for it",
@@ -265,6 +278,7 @@ check("...and a Codex slug the role did NOT ask for (gpt-6-astra) is not a"
 # reject it for that -- an absence claim from an instrument that cannot see the
 # thing it was calling absent. Help text may ADD a candidate; it may never
 # REJECT a role name. With no smoke reply an unlisted role name is UNPROVEN.
+worker = worker_np      # the role-order checks below read the no-preference record
 haiku = [c for c in worker["candidates"] if "haiku" in c.get("target", "")]
 check("a role hint the CLI's help text does not list is NOT rejected",
       haiku and haiku[0]["verdict"] != "rejected",
@@ -286,6 +300,7 @@ only_opus = env(TIER_FIXTURE_CLAUDE_HELP=tmp_fixture(
     "Usage: claude [options]\n  --model <model>   Model for the current session."
     " Provide an alias for the latest model (e.g. 'opus') or a model's full name"
     " (e.g. 'claude-opus-5').\n"))
+only_opus["TIER_PREFERENCES"] = str(NO_PREFS_PATH)
 p, doc_op = js("planner", smoke=True, environ=only_opus)
 pl_op = doc_op["tiers"]["planner"]
 check("a role name the help text omits is still tried, in role order, ahead of"
@@ -298,6 +313,7 @@ check("...and the record calls that evidence unproven, never `listing` -- no"
       and "unproven" in pl_op["why"],
       f"evidence={pl_op['evidence']!r} proved={pl_op['proved']}")
 
+planner = planner_np
 not_tried = [c for c in planner["candidates"] if c.get("verdict") == "not tried"]
 check("with Claude resolved, every later candidate is listed as not tried",
       len(not_tried) >= 2 and any("codex" in c["target"] for c in not_tried),
@@ -317,7 +333,7 @@ check("cloud resolves to a model the daemon's own inventory marks remote",
       cloud["model"] in cloud_names, f"picked {cloud['model']!r}")
 check("cloud resolves through the openai-compat backend, on the Ollama endpoint",
       cloud["backend"] == "openai-compat"
-      and cloud["endpoint"] == "http://[::1]:11434",
+      and cloud["endpoint"] == "http://127.0.0.1:11434",
       f"{cloud['backend']} {cloud['endpoint']}")
 check("cloud is metered as Ollama credit, not as free local",
       cloud["meter"] == "ollama-credit", cloud["meter"])
@@ -747,9 +763,9 @@ if BASH is None:
         skip(missed, "no bash found that can read this tree, so call_local.sh "
                      "cannot be run")
 else:
-    srv = smoke_server(18831, "OK")
+    srv = smoke_server(18941, "OK")
     p, doc9 = js("cloud", smoke=True,
-                 environ=env(TIER_OLLAMA_BASE="http://127.0.0.1:18831"))
+                 environ=env(TIER_OLLAMA_BASE="http://127.0.0.1:18941"))
     rec = doc9["tiers"]["cloud"]
     check(SMOKE_CHECKS[0], rec.get("proved") is True
           and rec.get("evidence") == "smoke-reply",
@@ -759,9 +775,9 @@ else:
           "smoke" in rec["why"].lower(), rec["why"])
     srv.shutdown()
 
-    srv = smoke_server(18832, "not the word")
+    srv = smoke_server(18942, "not the word")
     p, doc10 = js("cloud", smoke=True, environ=env(
-        TIER_OLLAMA_BASE="http://127.0.0.1:18832",
+        TIER_OLLAMA_BASE="http://127.0.0.1:18942",
         TIER_FIXTURE_OLLAMA_TAGS=str(FIX / "ollama-tags-unnamed-cloud.json")))
     rec = doc10["tiers"]["cloud"]
     check(SMOKE_CHECKS[1], rec.get("refused") is True and p.returncode == 1
@@ -802,6 +818,183 @@ check("that list names the un-smoked backends and the benchmark gap",
 check("each record repeats what its own resolution did not prove",
       all(r.get("not_proved") for r in doc["tiers"].values()),
       str({t: r.get("not_proved") for t, r in doc["tiers"].items()})[:250])
+
+
+# --- 12b. the implementer tier, effort, and the Ollama address ---------------
+impl = doc["tiers"]["implementer"]
+check("implementer resolves to Claude sonnet, on the same Claude subscription meter"
+      " and the same discovery source as planner",
+      impl["backend"] == "claude" and impl["model"] == "sonnet"
+      and impl["meter"] == "claude-usage" and impl["source"] == planner_np["source"] == "fixture",
+      f"{impl['backend']}/{impl['model']} {impl['meter']} {impl['source']}")
+check("implementer never reaches Codex: only Claude candidates, the rest rejected",
+      not [c for c in impl["candidates"] if c["backend"] == "codex"]
+      and any(c["verdict"] == "rejected" and c["model"] == "opus" for c in impl["candidates"]),
+      str([(c["target"], c["verdict"]) for c in impl["candidates"]]))
+p, doc_impl = js("implementer")
+check("--tier implementer resolves on its own and exits 0",
+      p.returncode == 0 and list(doc_impl["tiers"]) == ["implementer"], p.stdout[:150])
+p = cli("implementer", as_json=False)
+check("the human text of --tier implementer names the tier",
+      p.returncode == 0 and p.stdout.splitlines()[2].startswith("implementer ->"),
+      p.stdout[:200])
+no_claude_impl = js("implementer", environ=no_claude)[1]["tiers"]["implementer"]
+check("implementer with Claude unavailable refuses by name; it does not fall to Codex or another tier",
+      no_claude_impl["refused"] and no_claude_impl["model"] is None
+      and "implementer" in no_claude_impl["why"], str(no_claude_impl["why"])[:200])
+
+# effort: carried from the preference entry to the record, null when unset
+check("every shipped preference entry for the three Claude tiers and cloud carries an evidence tag",
+      all(e.get("evidence") in ("measured", "advice")
+          for t in ("planner", "implementer", "worker", "cloud")
+          for e in (prefs_by_tier.get(t) or [])), str(prefs_by_tier)[:200])
+check("the record for each chosen model carries its preference entry's effort",
+      doc["tiers"]["planner"]["effort"] == "high"
+      and impl["effort"] == "medium"
+      and doc["tiers"]["worker"]["effort"] == "xhigh"
+      and doc["tiers"]["cloud"]["effort"] == "low",
+      str({t: r.get("effort") for t, r in doc["tiers"].items()}))
+check("...null (not missing) when nothing sets one: local has no preference",
+      "effort" in doc["tiers"]["local"] and doc["tiers"]["local"]["effort"] is None,
+      str(doc["tiers"]["local"].get("effort", "<missing>")))
+check("every candidate row carries an effort key too",
+      all("effort" in c for r in doc["tiers"].values() for c in r["candidates"]))
+ds_entry = (prefs_by_tier.get("cloud") or [{}])[0]
+check("deepseek's low is sourced to the owner rule of 2026-10-19",
+      ds_entry.get("effort") == "low" and "owner rule 2026-10-19" in ds_entry.get("source", ""),
+      str(ds_entry))
+check("the worker entry says medium is the unmeasured community default for non-code work",
+      "medium" in prefs_by_tier["worker"][0]["source"]
+      and "not measured" in prefs_by_tier["worker"][0]["source"].lower(),
+      prefs_by_tier["worker"][0]["source"][:120])
+check("the preference file documents the effort field in its own schema and notes",
+      "effort" in (prefs_doc.get("_schema") or {}) and "effort" in (prefs_doc.get("notes") or {}))
+check("every planner/implementer/worker entry is dated 2026-10-24 with a source",
+      all(e.get("date") == "2026-10-24" and e.get("source")
+          for t in ("planner", "implementer", "worker") for e in prefs_by_tier[t]))
+eff_pref = prefs_file("effort.json", {"as_of": "2026-10-24", "preferences": {"cloud": [
+    {"name": "gemma4:31b-cloud", "source": "t", "date": "2026-10-24", "effort": "xhigh"}]}})
+eff_rec = js("cloud", environ=env(TIER_PREFERENCES=eff_pref))[1]["tiers"]["cloud"]
+check("an effort set in a preference file reaches the record verbatim, and the why shows it",
+      eff_rec["effort"] == "xhigh" and "effort xhigh" in eff_rec["why"],
+      f"{eff_rec['effort']} / {eff_rec['why'][:200]}")
+nopref_cloud = js("cloud", environ=env(TIER_PREFERENCES=str(NO_PREFS_PATH)))[1]["tiers"]["cloud"]
+check("with no preference applying, effort is null",
+      nopref_cloud["effort"] is None, str(nopref_cloud["effort"]))
+
+# The Ollama address: tried in order, accepted only when the reply is Ollama's.
+# The network is replaced (tr._http_get), so nothing here touches a socket.
+import tier_resolve as tr  # noqa: E402,F811
+LIVE_ENV = env()
+LIVE_ENV.pop("TIER_FIXTURE_OLLAMA_TAGS")
+OLLAMA_VERSION = '{"version": "0.13.0"}'
+TAGS = (FIX / "ollama-tags.json").read_text(encoding="utf-8")
+
+
+def with_network(table, fn):
+    """Run fn with tr._http_get answering from `table` (url -> body or Exception)."""
+    real_get, seen = tr._http_get, []
+
+    def fake(url, timeout):
+        seen.append(url)
+        got = table.get(url, ConnectionRefusedError(f"no fake answer for {url}"))
+        if isinstance(got, Exception):
+            raise got if not isinstance(got, OSError) else got
+        return got
+    tr._http_get = fake
+    tr.reset()
+    try:
+        return fn(), seen
+    finally:
+        tr._http_get = real_get
+        tr.reset()
+
+
+import urllib.error  # noqa: E402
+refused = urllib.error.URLError(ConnectionRefusedError("connection refused"))
+A, B = "http://127.0.0.1:11434", "http://[::1]:11434"
+
+res, seen = with_network({A: None, A + "/api/version": OLLAMA_VERSION,
+                          A + "/api/tags": TAGS},
+                         lambda: tr._ollama_address(LIVE_ENV))
+check("127.0.0.1 is tried first, and accepted when /api/version says Ollama",
+      res["used"] == A and seen[0] == A + "/api/version" and not any("::1" in u for u in seen),
+      f"{res['used']} {seen}")
+
+res, seen = with_network({A + "/api/version": refused, A + "/api/tags": refused,
+                          B + "/api/version": OLLAMA_VERSION},
+                         lambda: tr._ollama_address(LIVE_ENV))
+check("first address refused, second is Ollama: the second is used",
+      res["used"] == B, str(res))
+check("...and the record says why the first was rejected and which address was used",
+      res["tried"][0]["address"] == A and not res["tried"][0]["accepted"]
+      and "refused" in res["tried"][0]["why"].lower() and res["tried"][1]["accepted"]
+      and B in res["why"] and A in res["why"], str(res["tried"]))
+
+lm_like = {A + "/api/version": '{"error": "Unexpected endpoint or method"}',
+           A + "/api/tags": '{"error": "Unexpected endpoint or method"}',
+           B + "/api/version": refused, B + "/api/tags": refused}
+res, seen = with_network(lm_like, lambda: tr._ollama_address(LIVE_ENV))
+check("an address that answers but is not Ollama is rejected, and nothing is accepted",
+      res["used"] is None and all(not t["accepted"] for t in res["tried"]), str(res))
+check("...with its reason: no version string / not Ollama's shape",
+      "'version'" in res["tried"][0]["why"] and "shape" in res["tried"][0]["why"],
+      res["tried"][0]["why"])
+
+notollama_then_ollama = dict(lm_like)
+notollama_then_ollama[B + "/api/version"] = OLLAMA_VERSION
+res, seen = with_network(notollama_then_ollama, lambda: tr._ollama_address(LIVE_ENV))
+check("first address answers but isn't Ollama, second is: the second is used",
+      res["used"] == B and not res["tried"][0]["accepted"], str(res["tried"]))
+
+tags_only = {A + "/api/version": urllib.error.HTTPError(A, 404, "nf", {}, None),
+             A + "/api/tags": TAGS}
+res, seen = with_network(tags_only, lambda: tr._ollama_address(LIVE_ENV))
+check("an older Ollama with no /api/version is still accepted on /api/tags' shape",
+      res["used"] == A and "shape" in res["tried"][0]["why"], str(res["tried"]))
+
+res, seen = with_network({"http://127.0.0.1:9/api/version": OLLAMA_VERSION},
+                         lambda: tr._ollama_address(dict(LIVE_ENV, TIER_OLLAMA_BASE="http://127.0.0.1:9")))
+check("TIER_OLLAMA_BASE is the only candidate when set",
+      res["used"] == "http://127.0.0.1:9" and len(res["tried"]) == 1
+      and not any("11434" in u for u in seen), f"{res['used']} {seen}")
+
+res, seen = with_network({"http://127.0.0.1:9/api/version": refused,
+                          "http://127.0.0.1:9/api/tags": refused,
+                          A + "/api/version": OLLAMA_VERSION},
+                         lambda: tr._ollama_address(dict(LIVE_ENV, TIER_OLLAMA_BASE="http://127.0.0.1:9")))
+check("an explicit override that is not Ollama is refused, never quietly replaced by a default",
+      res["used"] is None and not any("11434" in u for u in seen), f"{res['used']} {seen}")
+
+# end to end through resolve_tier: live inventory path, with the fake network
+def resolve_live(table):
+    return with_network(table, lambda: tr.resolve_tier(
+        "cloud", environ=LIVE_ENV, smoke=False))[0]
+
+
+ok_cloud = resolve_live({B + "/api/version": OLLAMA_VERSION, A + "/api/version": refused,
+                         A + "/api/tags": refused, B + "/api/tags": TAGS})
+check("cloud resolves through the second address when the first refuses",
+      not ok_cloud["refused"] and ok_cloud["endpoint"] == B
+      and ok_cloud["model"] in cloud_names,
+      f"{ok_cloud.get('endpoint')} {ok_cloud.get('model')} {ok_cloud.get('missing')}")
+check("...and the cloud record states which address was used and why the other was rejected",
+      ok_cloud["ollama_address"]["used"] == B
+      and ok_cloud["ollama_address"]["tried"][0]["address"] == A
+      and not ok_cloud["ollama_address"]["tried"][0]["accepted"],
+      str(ok_cloud.get("ollama_address")))
+bad_cloud = resolve_live(lm_like)
+check("no address is Ollama: cloud REFUSES by name, naming each address and its reason",
+      bad_cloud["refused"] and A in bad_cloud["missing"] and B in bad_cloud["missing"]
+      and bad_cloud["model"] is None, bad_cloud.get("missing", "")[:250])
+check("...and the refusal's record carries the rejected addresses",
+      len(bad_cloud["ollama_address"]["tried"]) == 2 and bad_cloud["ollama_address"]["used"] is None,
+      str(bad_cloud.get("ollama_address")))
+check("fixture mode probes no address and says so",
+      doc["tiers"]["cloud"]["ollama_address"]["mode"] == "fixture"
+      and doc["tiers"]["cloud"]["ollama_address"]["tried"] == [],
+      str(doc["tiers"]["cloud"].get("ollama_address")))
+tr.reset()
 
 # --- 13. the per-environment cache is one probe, not one per node -----------
 # Resolving four tiers for a spec with twenty nodes must not probe twenty times.

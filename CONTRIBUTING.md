@@ -2,6 +2,13 @@
 
 Small repo, one hard rule: **claims in this repo are backed by a run.**
 
+This repo is `claude-model-routing-1024` ("CLAUDE Model Routing 1024"), a skill
+for Claude Code. It is Claude Code-specific. Codex, Antigravity and DeepSeek
+Harness are backends it can route to, not hosts it installs into. The owner
+makes separate skills for other harnesses, so a change that adds another
+install target does not belong here. The GitHub repo is still
+`scottconverse/multi-model-routing-skill`.
+
 ## The evidence rule
 
 Every capability claim in `SKILL.md`, `README.md`, `docs/`, or `references/`
@@ -28,10 +35,18 @@ work in practice" saves the next person an afternoon — see the
 ## Running the tests
 
 ```bash
-python3 tests/test_call_local.py
+python -X utf8 tests/test_call_local.py
+python -X utf8 tests/test_docs_truth.py
+python -X utf8 tests/test_install.py
 ```
 
-No real local engine needed — it spins up mock servers on 127.0.0.1.
+The other suites are `test_tier_resolve.py`, `test_benchmarks.py` and
+`test_codex_models.py`. `test_docs_truth.py` checks that README and the manual
+state the same version as `.claude-plugin/plugin.json`, and that every model id
+in the prose is in a committed capture under `tests/fixtures/` or has a stated
+reason in its allow-list. Don't add a model id to prose that no capture backs.
+
+`test_call_local.py` needs no real local engine — it spins up mock servers on 127.0.0.1.
 It should pass on Linux, macOS and Windows. On Windows it needs Git Bash;
 without a POSIX bash it prints `SKIP:` and exits 0 rather than failing.
 

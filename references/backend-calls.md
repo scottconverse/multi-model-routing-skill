@@ -1,6 +1,10 @@
 # Backend call details (Ollama Cloud, OpenCode Zen, Antigravity)
 
-Read this before the first OpenCode Zen or Antigravity (`agy`) call in a session.
+Claude Code is the host; these are backends it reaches out to. Read this before
+the first Ollama Cloud, OpenCode Zen or Antigravity (`agy`) call in a session.
+If you are Codex or Antigravity running this skill, you are one of the backends
+Claude calls, not the caller: use this file for the endpoints you can reach
+yourself.
 
 ### Ollama Cloud — the `cloud` tier, same daemon, metered
 
@@ -14,16 +18,39 @@ and the difference is in the tag — not in the URL, the script, or the dialect:
   bills **your Ollama credit, per token** — `ollama-credit` in the record.
 
 The daemon's own listing is the discovery source: the entries carrying a
-`remote_host` are the cloud tier, the ones without it are the local tier. Use
-`http://[::1]:11434` — **not `127.0.0.1:11434`**, which is LM Studio's port on
-this machine. `python3 scripts/tier_resolve.py --tier cloud --json` prints which
-`:cloud` model this machine would pick and why.
+`remote_host` are the cloud tier, the ones without it are the local tier. On this machine
+(2026-10-24) Ollama owns `http://127.0.0.1:11434` and LM Studio owns
+`127.0.0.1:1234`. Ports differ per machine, so the resolver probes both
+addresses and identifies Ollama by its reply, not by the port number.
+`python3 scripts/tier_resolve.py --tier cloud --json` prints which `:cloud`
+model this machine would pick and why.
 
 ```bash
 CALL_LOCAL_DIALECT=openai scripts/call_local.sh \
-  http://[::1]:11434 deepseek-v4.1-flash:cloud "your prompt" 1024
+  http://127.0.0.1:11434 deepseek-v4.1-flash:cloud "your prompt" 1024
 ```
 
+- **Price, `deepseek-v4.1-flash`** (checked 2026-10-24 on ollama.com/pricing),
+  per million tokens:
+
+  | | Input | Cached input | Output |
+  |---|---|---|---|
+  | Peak | $0.30 | $0.006 | $1.20 |
+  | Off-peak | $0.15 | $0.003 | $0.60 |
+
+  Off-peak is everything outside 12:00-18:00 UTC on weekdays, plus all
+  weekend. Batch work that can wait should prefer off-peak: it is half price.
+- **Agentic route, as an example.** One way to drive this model as an agent is
+  through Codex with a profile, not a requirement:
+
+  ```bash
+  codex exec -p ollama-deepseek -s read-only --skip-git-repo-check     -o <out.md> -C <dir> - < <brief.md>
+  ```
+
+  Scott's profile is `~/.codex/ollama-deepseek.config.toml`: model
+  `deepseek-v4.1-flash:1017-cloud`, reasoning low, web search on, and the `rea`
+  MCP server off because its 57K-token tool schema overflowed the context.
+  Any profile that points Codex at an Ollama model will do.
 - **Metered, and off this machine.** The bytes are processed on Ollama's
   hardware, so every privacy rule that applies to Codex applies here, and the
   credit is a balance that runs down per token. A `:cloud` id appearing in
@@ -62,6 +89,9 @@ CALL_LOCAL_DIALECT=openai scripts/call_local.sh \
 
 ### Antigravity (`agy`)
 
+Locate `agy` on PATH, or ask the user where it is installed; do not assume a
+path.
+
 ```bash
 agy -p "task" --model gemini-3.6-flash-low
 agy -p "task" --model <M> --output-format json --json-schema schema.json
@@ -72,8 +102,9 @@ schema-validated classification, with a token receipt in the same JSON.
 
 - `agy models` lists what's available — free, first-class, no equivalent in
   Codex. Use it instead of guessing.
-- Reaches models nothing else here does: **Gemini** and **GPT-OSS 120B**, plus
-  Claude Sonnet/Opus 4.6 on a **separate meter from Claude quota**.
+- Reaches models nothing else here did on the Sep 23 listing (Gemini, GPT-OSS,
+  and Claude models on a **separate meter from Claude quota**). Names change;
+  run `agy models` for today's offer and do not take any name from this file.
 - ⚠️ It injects a large system prompt — ~27k input tokens even for a one-line
   request. Fast and structured, but not cheap per item; for very large batches
   weigh it against a local model.

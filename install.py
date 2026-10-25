@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Scott Converse
-"""Install the multi-model-routing skill into one or more agent harnesses.
+"""Install the claude-model-routing-1024 skill into Claude Code.
 
-Copies this repo's skill files into each target's skills directory, creates the
+Copies this repo's skill files into the Claude Code skills directory, creates the
 per-machine files (local-notes.md, local-excludes) from their templates if
 missing, and never overwrites one that already exists -- those files hold your
 hardware, your account facts and the model ids this machine must not offer.
 
 Usage:
-    python3 install.py                 # auto-detect and install everywhere found
-    python3 install.py --app claude    # just Claude Code / Cowork
-    python3 install.py --app codex     # just Codex / ChatGPT
-    python3 install.py --app antigravity
-    python3 install.py --app dsh       # just DeepSeek Harness
+    python3 install.py                 # into ~/.claude/skills/claude-model-routing-1024
     python3 install.py --project .     # into ./.claude/skills for one project
-    python3 install.py --skills-dir D  # into D/multi-model-routing, whatever D is
+    python3 install.py --skills-dir D  # into D/claude-model-routing-1024, whatever D is
     python3 install.py --list          # show what would happen, change nothing
     python3 install.py --uninstall     # remove it, preserving your per-machine files
 """
@@ -25,7 +21,8 @@ import pathlib
 import shutil
 import sys
 
-SKILL_NAME = "multi-model-routing"
+SKILL_NAME = "claude-model-routing-1024"
+OLD_SKILL_NAME = "multi-model-routing"   # the pre-rename folder; only ever mentioned, never deleted
 SRC = pathlib.Path(__file__).resolve().parent
 
 # Where this skill lives INSIDE its git repository, relative to the repository root.
@@ -47,7 +44,6 @@ PAYLOAD = [
     "install.py",                      # so an install can remove itself
     ".claude-plugin/plugin.json",      # marketplace metadata; shipped for the same
                                        # reason WorkflowWright ships its own copy
-    "agents/openai.yaml",              # Codex metadata; harmless in the others
     "docs/MANUAL.md",                  # the human doc belongs WITH the install
     "docs/evidence/ollama-cloud-coding-2026-09-23.md",
                                        # the measurement the shipped cloud-tier
@@ -154,26 +150,23 @@ def is_excluded(rel_path):
 # install IS the git checkout, so the SKILL.md guard alone does not catch it.
 VCS_MARKERS = (".git", ".hg", ".svn")
 
-# Codex keeps its bundled skills under ~/.codex/skills/.system/ and user skills
-# directly in ~/.codex/skills/, the same one-directory-per-skill shape the other
-# two use. It additionally reads agents/openai.yaml, which PAYLOAD now ships.
-#
-# DeepSeek Harness reads $DSH_HOME/skills falling back to ~/.dsh/skills -- the
-# two roots its own skill provider resolves, named in that package's README.
-# Its home is the one here that a variable decides, because DSH's launcher sets
-# it; the other three read a fixed ~ path. Resolved once, at import, so what
-# this file prints is the directory the harness will read.
+# Claude Code reads user skills from ~/.claude/skills, one directory per skill.
 TARGETS = {
     "claude": pathlib.Path.home() / ".claude" / "skills",
-    "codex": pathlib.Path.home() / ".codex" / "skills",
-    "antigravity": pathlib.Path.home() / ".gemini" / "config" / "skills",
-    "dsh": pathlib.Path(os.environ.get("DSH_HOME") or pathlib.Path.home() / ".dsh")
-           / "skills",
 }
 
 
+def old_install_note(skills_dir):
+    """One line if the pre-rename folder is still there; never deletes it."""
+    old = skills_dir / OLD_SKILL_NAME
+    if old.exists():
+        return (f"note: an old install exists at {old} - this skill is now "
+                f"'{SKILL_NAME}'; remove the old folder by hand when you are ready.")
+    return None
+
+
 def detect():
-    """A harness counts as present only if its skills directory's parent exists."""
+    """Claude Code counts as present only if its skills directory's parent exists."""
     found = []
     for name, skills_dir in TARGETS.items():
         if skills_dir.exists() or skills_dir.parent.exists():
@@ -331,7 +324,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--app", choices=sorted(TARGETS), action="append",
-                    help="install into a specific harness (repeatable)")
+                    help="kept for compatibility; claude is the only target")
     where = ap.add_mutually_exclusive_group()
     where.add_argument("--project", metavar="DIR",
                        help="install into DIR/.claude/skills instead of a home directory")
@@ -349,7 +342,7 @@ def main():
     if args.skills_dir:
         root = pathlib.Path(args.skills_dir).expanduser().resolve()
         # Named after the directory it was given, so the line reads
-        # "skills: .../multi-model-routing" for a home and "wfw-harness-codex: ..."
+        # "skills: .../claude-model-routing-1024" for a home and "my-throwaway: ..."
         # for a throwaway -- a destination nobody can mistake for a harness name.
         roots = {root.name or "skills-dir": root}
     elif args.project:
@@ -357,9 +350,8 @@ def main():
     else:
         chosen = args.app or detect()
         if not chosen:
-            sys.exit("No supported harness found. Looked for ~/.claude, ~/.codex "
-                     "and ~/.gemini/config. Use --project DIR for a project "
-                     "install.")
+            sys.exit("Claude Code not found (looked for ~/.claude). "
+                     "Use --project DIR for a project install.")
         roots = {n: TARGETS[n] for n in chosen}
 
     all_missing = []
@@ -372,6 +364,9 @@ def main():
         print(f"\n{name}: {dest}")
         for a in actions:
             print(a)
+        note = old_install_note(root)
+        if note:
+            print(f"  {note}")
 
     if all_missing:
         # A partial install is not success. Fail loudly and name every gap, in every target --
@@ -392,7 +387,7 @@ def main():
         else:
             print("\nNothing was removed. See the reason above each target.")
     else:
-        print("\nDone. The folder name must stay 'multi-model-routing' - that's "
+        print("\nDone. The folder name must stay 'claude-model-routing-1024' - that's "
               "what SKILL.md's name: field expects.")
         print("Start a new agent session to pick it up.")
 

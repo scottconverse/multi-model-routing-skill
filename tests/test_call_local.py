@@ -340,6 +340,102 @@ assert r.returncode == 0, ("S16 case failed", r.returncode, r.stderr[-300:])
 assert r.stdout.strip() == UTF8_ANSWER, ("S16: reply decoded as UTF-8",
                                          r.stdout.strip()[:200])
 
+# --- CALL_LOCAL_EFFORT ------------------------------------------------------
+class EffortHandler(BaseHTTPRequestHandler):
+    """Records every request body it receives. With reject_effort set, a request
+    carrying an effort field gets a 400 that names the field, as a strict
+    endpoint would; the same request without it succeeds."""
+    reject_effort = False
+
+    def do_POST(self):
+        req = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
+        self.server.seen.append((self.path, req))
+        has = "output_config" in req or "reasoning_effort" in req
+        if self.reject_effort and has:
+            field = "output_config" if "output_config" in req else "reasoning_effort"
+            return self.reply(400, {"error": {"message": f"Unknown field: {field}"}})
+        self.reply(200, ANTHROPIC_OK if self.path == "/v1/messages" else OPENAI_OK)
+
+    def reply(self, code, obj):
+        data = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *a):
+        pass
+
+
+class RejectingEffortHandler(EffortHandler):
+    reject_effort = True
+
+
+def serve_recording(port, handler):
+    srv = serve(port, handler)
+    srv.seen = []
+    return srv
+
+
+eff_ok = serve_recording(18831, EffortHandler)
+eff_400 = serve_recording(18832, RejectingEffortHandler)
+OAI = {"CALL_LOCAL_DIALECT": "openai"}
+ANT = {"CALL_LOCAL_DIALECT": "anthropic"}
+
+# unset: no effort field in either dialect, receipt says default
+for env in (OAI, ANT):
+    eff_ok.seen.clear()
+    r = run(18831, env=env)
+    assert r.returncode == 0, ("effort unset", env, r.stderr[-300:])
+    assert len(eff_ok.seen) == 1, eff_ok.seen
+    (_, req), = eff_ok.seen
+    assert "reasoning_effort" not in req and "output_config" not in req, ("unset must send nothing", req)
+    assert "effort=default" in r.stderr, r.stderr
+
+# openai dialect sends reasoning_effort, and the receipt shows it
+eff_ok.seen.clear()
+r = run(18831, env={**OAI, "CALL_LOCAL_EFFORT": "low"})
+assert r.returncode == 0, r.stderr[-300:]
+(path, req), = eff_ok.seen
+assert path == "/v1/chat/completions" and req["reasoning_effort"] == "low", (path, req)
+assert "output_config" not in req, req
+assert "[receipt] in=5 out=3 effort=low" in r.stderr, r.stderr
+
+# anthropic dialect sends output_config.effort, and the receipt shows it
+eff_ok.seen.clear()
+r = run(18831, env={**ANT, "CALL_LOCAL_EFFORT": "xhigh"})
+assert r.returncode == 0, r.stderr[-300:]
+(path, req), = eff_ok.seen
+assert path == "/v1/messages" and req["output_config"] == {"effort": "xhigh"}, (path, req)
+assert "reasoning_effort" not in req, req
+assert "[receipt] in=5 out=3 effort=xhigh" in r.stderr, r.stderr
+
+# a 400 naming the field: exactly one retry without it, a warning, and a
+# receipt that says default because that is what actually ran
+for env, field in ((ANT, "output_config"), (OAI, "reasoning_effort")):
+    eff_400.seen.clear()
+    r = run(18832, env={**env, "CALL_LOCAL_EFFORT": "high"})
+    assert r.returncode == 0, ("400 retry", env, r.returncode, r.stderr[-300:])
+    assert len(eff_400.seen) == 2, ("exactly one retry", [q for _, q in eff_400.seen])
+    assert field in eff_400.seen[0][1] and field not in eff_400.seen[1][1], eff_400.seen
+    assert "warning" in r.stderr and "effort dropped" in r.stderr, r.stderr
+    assert "effort=default" in r.stderr, r.stderr
+
+# a 400 that does not name the field is a real failure: no retry
+eff_ok2 = serve_recording(18833, make(400))
+r = run(18833, env={**ANT, "CALL_LOCAL_EFFORT": "high"})
+assert r.returncode == 1 and "dropped" not in r.stderr, (r.returncode, r.stderr[-300:])
+
+# an invalid value is a usage error and never reaches the server
+eff_ok.seen.clear()
+r = run(18831, env={**OAI, "CALL_LOCAL_EFFORT": "turbo"})
+assert r.returncode == 1 and "CALL_LOCAL_EFFORT must be" in r.stderr, (r.returncode, r.stderr[-300:])
+assert not eff_ok.seen, "invalid effort must not send a request"
+for good in ("low", "medium", "high", "xhigh", "max", "none", "minimal"):
+    r = run(18831, env={**OAI, "CALL_LOCAL_EFFORT": good})
+    assert r.returncode == 0 and f"effort={good}" in r.stderr, (good, r.stderr[-200:])
+
 print("PASS: anthropic, openai 404-fallback, 405-fallback, empty-reply, "
       "error-body, null-content, stall-timeout, big-prompt-stdin, "
       "big-prompt-file, literal-prompt, missing-prompt-file, "
@@ -347,4 +443,6 @@ print("PASS: anthropic, openai 404-fallback, 405-fallback, empty-reply, "
       "request-carries-model-id, request-carries-max-tokens, "
       "only-text-blocks-are-the-answer, "
       "non-list-content-is-no-blocks, malformed-openai-reply, "
-      "unrecognized-shape-names-keys, non-json-200-body, utf8-reply")
+      "unrecognized-shape-names-keys, non-json-200-body, utf8-reply, "
+      "effort-unset, effort-openai, effort-anthropic, effort-400-retry, "
+      "effort-invalid, effort-in-receipt")
