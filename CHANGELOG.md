@@ -1,21 +1,63 @@
 # Changelog
 
-All notable changes to multi-model-routing are documented here. Format follows
+All notable changes to claude-model-routing-1024 (formerly multi-model-routing) are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); versioning is
 [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-Kept current from here on. Reconstructing several commits' worth of changes at
-tag time is how the docs fell behind at 0.3.0, 0.3.2, 0.3.4 and 0.3.5; tagging
-should be a rename of this heading, not an archaeology exercise.
+Kept current from here on. Tagging should be a rename of this heading, not an
+archaeology exercise.
+
+## [1.0.0] - 2026-10-24
+
+Renamed to **claude-model-routing-1024** ("CLAUDE Model Routing 1024") and made
+specific to Claude Code. Claude Code is the host; it routes to Claude
+subagents by model and effort, and out to local engines, Ollama Cloud,
+OpenCode Zen, Codex and Antigravity. Other harnesses get their own skills.
+This release also merges the Sep 23 installed copy (tier resolver, Ollama
+Cloud tier, docs-truth suite), which had never reached GitHub.
+
+### Added
+- **Five routing tiers** in `scripts/tier_resolve.py`: `planner`,
+  `implementer` (new: Sonnet for everyday implementation), `worker`, `cloud`
+  (Ollama Cloud `:cloud` models, metered) and `local`. Cloud models are never
+  counted as local.
+- **Effort routing.** `references/tier-preferences.json` entries carry an
+  `effort` and an evidence tag (`measured` or `advice`), and the resolver
+  reports the effort with the model. `scripts/call_local.sh` sends
+  `CALL_LOCAL_EFFORT` when set (`reasoning_effort` for the OpenAI dialect,
+  `output_config.effort` for Anthropic), retries once without it if the server
+  rejects the field with a 400, and prints the effort that ran in the
+  `[receipt]` line.
+- **Model and effort defaults** from the owner's Oct 24 repository benchmark:
+  Haiku 5.5 xhigh for bounded coding, Sonnet 5.5 medium for everyday
+  implementation, Opus 5.5 high for named hard problems.
+- **Ollama Cloud prices and the off-peak window** in
+  `references/backend-calls.md`, plus the `codex exec` profile route.
+- **SKILL.md rules:** do the work yourself when a handoff costs more than it
+  saves; cost per accepted item with a receipt ledger; escalation by diagnosis
+  with a handoff packet; second-model audit only for a named risk; batch rules.
 
 ### Changed
-- **Local engine selection is now provider-neutral.** The skill discovers the
-  local engines available on the machine, counts their reachable and usable
-  model inventories, and chooses the engine with the largest roster before
-  selecting a task-fit model. It no longer assumes a particular local LLM
-  engine.
+- **Install is Claude Code only:** `~/.claude/skills/claude-model-routing-1024`
+  or `--project DIR`. The Codex, Antigravity and DeepSeek Harness targets and
+  `agents/openai.yaml` are removed. An old `multi-model-routing` folder is
+  reported, never deleted.
+- **Ollama address:** the resolver tries `127.0.0.1:11434`, then `[::1]:11434`,
+  and accepts only a reply that identifies Ollama. The old `[::1]` default left
+  both Ollama tiers empty on a machine where only `127.0.0.1` answered.
+- **`scripts/benchmarks.sh` keeps one row per model and effort** instead of
+  merging effort variants into the best score.
+- **Codex model table** in `references/codex.md` rebuilt by role from the live
+  list; the 5.6-generation measurements are marked as such.
+  `references/cross-agent.md` no longer recommends `codex review -m`, which
+  `codex review` rejects.
+- **Antigravity:** no hard-coded `agy.exe` path or remembered model names;
+  find `agy`, then run `agy models`.
+- **SKILL.md picks the local model by task fit**, then the engine that serves
+  it. The resolver's `local` tier still ranks engines by usable model count.
+- `references/local-excludes` is git-ignored.
 
 ## [0.3.10] - 2026-08-10
 

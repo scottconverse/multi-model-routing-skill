@@ -38,6 +38,14 @@
 # server that accepts the connection and then stalls will not hang this script
 # forever. Raise CALL_LOCAL_TIMEOUT for genuinely long generations.
 #
+# Reasoning effort: set CALL_LOCAL_EFFORT to low, medium, high, xhigh, max,
+# none or minimal to ask for that effort. Unset (the default) sends nothing and
+# the model runs at its own default. OpenAI dialect sends `reasoning_effort`;
+# Anthropic dialect sends `output_config: {"effort": ...}`. If the server
+# answers 400 and names the field, the call is retried once without it and a
+# warning goes to stderr. The receipt line ends with effort=<value|default>,
+# the effort that was actually sent.
+#
 # Privacy: this sends <prompt> to whatever <base-url> you give it. The name
 # says "local" but nothing here enforces it — point it at a remote host and
 # your prompt goes to that host. Keep it on localhost for private material.
@@ -49,13 +57,24 @@ MODEL="${2:?missing <model>}"
 PROMPT_ARG="${3:?missing <prompt> (use - for stdin, or file:PATH)}"
 MAX_TOKENS="${4:-1024}"
 
+EFFORT="${CALL_LOCAL_EFFORT:-}"
+case "$EFFORT" in
+    ""|low|medium|high|xhigh|max|none|minimal) ;;
+    *)
+        echo "call_local.sh: CALL_LOCAL_EFFORT must be low, medium, high, xhigh, max, none or minimal (got '$EFFORT')" >&2
+        exit 1
+        ;;
+esac
+
 CONNECT_TIMEOUT="${CALL_LOCAL_CONNECT_TIMEOUT:-5}"
 TIMEOUT="${CALL_LOCAL_TIMEOUT:-300}"
 
 RESP_FILE=$(mktemp)
 PROMPT_FILE=$(mktemp)
 BODY_FILE=$(mktemp)
-trap 'rm -f "$RESP_FILE" "$PROMPT_FILE" "$BODY_FILE"' EXIT
+BODY_ANTH=$(mktemp)
+BODY_OAI=$(mktemp)
+trap 'rm -f "$RESP_FILE" "$PROMPT_FILE" "$BODY_FILE" "$BODY_ANTH" "$BODY_OAI"' EXIT
 
 # Get the prompt onto disk without it ever passing through argv or the
 # environment. Both have hard ceilings that a batch caller hits with a real
@@ -75,8 +94,9 @@ case "$PROMPT_ARG" in
     *)  printf '%s' "$PROMPT_ARG" > "$PROMPT_FILE" ;;  # literal, as before
 esac
 
-MODEL="$MODEL" MAX_TOKENS="$MAX_TOKENS" \
-PROMPT_FILE="$PROMPT_FILE" BODY_FILE="$BODY_FILE" python3 -c '
+MODEL="$MODEL" MAX_TOKENS="$MAX_TOKENS" EFFORT="$EFFORT" \
+PROMPT_FILE="$PROMPT_FILE" BODY_FILE="$BODY_FILE" \
+BODY_ANTH="$BODY_ANTH" BODY_OAI="$BODY_OAI" python3 -c '
 import json, os, sys
 
 raw = os.environ["MAX_TOKENS"]
@@ -88,12 +108,21 @@ except ValueError:
 with open(os.environ["PROMPT_FILE"], encoding="utf-8") as f:
     prompt = f.read()
 
-with open(os.environ["BODY_FILE"], "w", encoding="utf-8") as f:
-    json.dump({
-        "model": os.environ["MODEL"],
-        "max_tokens": max_tokens,
-        "messages": [{"role": "user", "content": prompt}],
-    }, f)
+body = {
+    "model": os.environ["MODEL"],
+    "max_tokens": max_tokens,
+    "messages": [{"role": "user", "content": prompt}],
+}
+effort = os.environ["EFFORT"]
+# Three bodies: the plain one (also the retry body), and one per dialect with
+# the effort field added. With no effort all three are identical.
+variants = {"BODY_FILE": body, "BODY_ANTH": dict(body), "BODY_OAI": dict(body)}
+if effort:
+    variants["BODY_ANTH"]["output_config"] = {"effort": effort}
+    variants["BODY_OAI"]["reasoning_effort"] = effort
+for key, obj in variants.items():
+    with open(os.environ[key], "w", encoding="utf-8") as f:
+        json.dump(obj, f)
 '
 
 # Echoes "<http_code> <curl_exit>". curl's exit status has to ride along in
@@ -110,9 +139,29 @@ do_post() {
     out=$(curl -sS -o "$RESP_FILE" -w '%{http_code} %{time_total}' \
         --connect-timeout "$CONNECT_TIMEOUT" --max-time "$TIMEOUT" \
         -X POST "$BASE$path" -H 'content-type: application/json' "$@" \
-        --data-binary "@$BODY_FILE") || rc=$?
+        --data-binary "@$BODY_USE") || rc=$?
     code="${out%% *}"; secs="${out##* }"
     echo "${code:-000} $rc ${secs:-0}"
+}
+
+# post_dialect <anthropic|openai>: POST with the effort field when one was
+# asked for. Sets CODE, CURL_RC, SECS and EFFORT_SENT in the caller's shell
+# (do_post runs in a subshell, so it cannot). If the server answers 400 and
+# the body names the effort field, retry once without it and say so.
+post_dialect() {
+    local d="$1" path hdr=()
+    if [ "$d" = anthropic ]; then
+        path=/v1/messages; BODY_USE="$BODY_ANTH"; hdr=(-H 'anthropic-version: 2023-06-01')
+    else
+        path=/v1/chat/completions; BODY_USE="$BODY_OAI"
+    fi
+    EFFORT_SENT="${EFFORT:-default}"
+    read -r CODE CURL_RC SECS <<<"$(do_post "$path" ${hdr[@]+"${hdr[@]}"})"
+    if [ -n "$EFFORT" ] && [ "$CODE" = 400 ] && grep -Eqi 'effort|output_config' "$RESP_FILE"; then
+        echo "call_local.sh: warning: server rejected effort ($d dialect, HTTP 400); retrying without it, effort dropped" >&2
+        BODY_USE="$BODY_FILE"; EFFORT_SENT=default
+        read -r CODE CURL_RC SECS <<<"$(do_post "$path" ${hdr[@]+"${hdr[@]}"})"
+    fi
 }
 
 # CALL_LOCAL_DIALECT: auto (default) | anthropic | openai
@@ -124,19 +173,19 @@ DIALECT="${CALL_LOCAL_DIALECT:-auto}"
 
 case "$DIALECT" in
     openai)
-        read -r CODE CURL_RC SECS <<<"$(do_post /v1/chat/completions)"
+        post_dialect openai
         ;;
     anthropic)
-        read -r CODE CURL_RC SECS <<<"$(do_post /v1/messages -H 'anthropic-version: 2023-06-01')"
+        post_dialect anthropic
         ;;
     auto)
-        read -r CODE CURL_RC SECS <<<"$(do_post /v1/messages -H 'anthropic-version: 2023-06-01')"
+        post_dialect anthropic
         # 404, 405 and 501 all mean "this server doesn't serve that endpoint" —
         # try the OpenAI dialect before giving up. Matching only 404 would
         # strand us on servers that answer an unknown path with 405. Anything
         # else is a genuine failure and retrying would just obscure it.
         case "$CODE" in
-            404|405|501) read -r CODE CURL_RC SECS <<<"$(do_post /v1/chat/completions)" ;;
+            404|405|501) post_dialect openai ;;
         esac
         ;;
     *)
@@ -163,8 +212,8 @@ if [ "$CODE" != "200" ]; then
     exit 1
 fi
 
-python3 - "$RESP_FILE" <<'PY'
-import json, sys
+EFFORT_SENT="$EFFORT_SENT" python3 - "$RESP_FILE" <<'PY'
+import json, os, sys
 
 # encoding is explicit because Python follows the locale otherwise, and on a
 # Windows console that is cp1252. The two writers above already pin utf-8; this
@@ -206,6 +255,7 @@ else:  # OpenAI format
     receipt = f"[receipt] in={u.get('prompt_tokens')} out={u.get('completion_tokens')}"
 
 # Receipt first, so it survives even when the reply itself turns out empty.
+receipt += " effort=" + os.environ.get("EFFORT_SENT", "default")
 print(receipt, file=sys.stderr)
 
 if not text.strip():

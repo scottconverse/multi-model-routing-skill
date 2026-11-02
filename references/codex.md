@@ -1,60 +1,82 @@
 # Codex CLI — capabilities, model selection, and full surface
 
-Read this before routing work to Codex. `SKILL.md` says *when* to use Codex;
-this says *which model* and *which command*.
+Claude Code is the host this skill runs in; Codex is a backend Claude reaches
+out to (`codex exec`, `codex review`, or `codex mcp-server`). Read this before
+routing work to Codex. `SKILL.md` says *when* to use Codex; this says *which
+model* and *which command*. If you are Codex yourself, running this skill from
+`~/.codex/skills/`, you are the backend: skip the routing-to-Codex advice and
+use the sections on commands and flags only as a description of your own CLI.
 
 ---
 
-## 1. Pick the model by capability, not by quota
+## 1. Pick the model by role, not by slug
 
 **Choosing a model is a capability decision you make, not an availability
-question you escalate to the user.** These models have published, distinct
-strengths — use them. Only ask the user if a call actually fails on quota.
+question you escalate to the user.** Only ask the user if a call actually
+fails on quota.
 
-**Before trusting a specific slug below, confirm it still exists:**
-`scripts/codex_models.sh --list`. The *reasoning* in this table — which job
-shape wants which tier — is durable. The *slugs* are not; OpenAI renames and
-retires them, and this table has no mechanism of its own to notice. See §2 for
-what `codex_models.sh` actually reads and how fresh it is.
+**Slugs are not durable; roles are.** OpenAI renames and retires slugs between
+generations, and this table has no mechanism of its own to notice. So the table
+below is keyed to a *role* and names the slug filling it **as of 2026-10-24**,
+read from `scripts/codex_models.sh --list` that day. Run that command before
+trusting a slug (§2 says what it reads and how fresh it is).
 
-| Task | Tier (verify the exact slug live) | Why |
+Live list, 2026-10-24: `gpt-6.1-sol` (described as the "latest workhorse"),
+`gpt-6-astra`, `gpt-6-sol`, `gpt-reserve`, `gpt-6-luna`, `gpt-5.6-sol`,
+`gpt-5.6-terra`, `gpt-5.6-luna` (the three 5.6 entries described as "older"),
+and `codex-auto-review`.
+
+| Role | Slug today (2026-10-24) | Why / evidence |
 |---|---|---|
-| **Bulk grunt work** — tagging, classifying, field extraction, ticket/log summaries, short routine drafts | `gpt-5.6-luna` | Purpose-built for high-volume, well-defined, rule-clear jobs. Cheapest and fastest. This is literally its design brief and it maps exactly onto what this skill calls grunt work. |
-| **Bulk work needing images or a big context** | `gpt-5.4-mini` | 400k context, vision, strong agentic reliability, very cheap. Use over Luna when the batch involves images or long inputs. |
-| **Fast interactive code edits** — targeted changes, refining logic or UI, contextual questions about a codebase | `gpt-5.3-codex-spark` | Real-time coding model, 1000+ tok/s. Built for near-instant iterate-while-you-watch loops. |
-| **Serious code review, audits, long agentic runs** | `gpt-5.6-sol` | Flagship. Leads the Coding Agent Index; best long-horizon completion *and* the fewest tokens to get there. |
-| **Balanced one-shot work**, not long-horizon | `gpt-5.6-terra` | GPT-5.5-level quality at roughly half the cost — but see the trap below. |
-| Prior generation | `gpt-5.5`, `gpt-5.4` | No reason to prefer these over Terra/Sol unless reproducing older behavior. |
+| **Everyday, serious work** — code review, audits, long agentic runs | `gpt-6.1-sol` | The list calls it the latest workhorse. Measured: passed all four tickets of the Oct 24 repository benchmark (see below). |
+| **Small bounded job** — tagging, classifying, field extraction, short routine drafts | `gpt-6-luna` | The Luna line is the small, cheap tier. Keep inputs small and self-contained. In the Oct 24 benchmark it completed 3 of 4 repair tickets, so it is not a pick for hard repository work. |
+| **Hard problem** | `gpt-6.1-sol` at high reasoning | No separate hard-problem slug has been benchmarked; `gpt-6-astra` and `gpt-reserve` are unmeasured (below). |
+| **Review** | `gpt-6.1-sol` for the diff review, from a different lineage than the model that wrote the code (see Pairing rule). `codex-auto-review` is Codex's own internal review model, not a routing pick. | |
+| Not yet benchmarked, **no role assigned** | `gpt-6-astra`, `gpt-reserve`, `gpt-6-sol` | Present in the list; nothing measured here. Do not route to them on the strength of the name. |
+| Older generation | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | Marked "older" in the list. Kept only to reproduce 5.6-era results or the measurements below. |
+| **Images, very large contexts, fast interactive iteration** | **nothing identified in this list** | The vision-capable mini and latency-optimized models earlier versions of this table named are gone from the list. Route those jobs elsewhere: a vision-capable local model (`references/local-backends.md`) or Antigravity (`references/cross-agent.md`). |
 
-*Verified 2026-08-10: all six slugs above are present in the live cache on
-this machine.* The cache also carries `gpt-5.6-sol-wm` (a routing alias, not a
-direct choice) and `codex-auto-review` (Codex's own internal review model, not
-meant for this table) — `codex_models.sh`'s default output lists everything in
-the cache; this table's curation is what says which entries are worth picking
-from, not the cache itself.
+### Measured rows — Scott's repository benchmark, 2026-10-24
 
-### Two traps worth knowing
+Four repository-repair tickets with withheld, strict acceptance checks
+(source: `C:\Users\scott\Documents\Codex\2026-10-24\ui\outputs\repository-benchmark\report.md`):
 
-**Terra is a false economy for long agentic runs.** It is cheaper per token,
-but on long-horizon coding it passed 40.7% of tasks at ~55,600 output tokens
-each, against Sol's 63.7% at ~21,000. That's ~2.7x the tokens for fewer
-completions — Sol is *cheaper in total* and better. Cheaper-per-token is not
-cheaper. Prefer Sol for anything agentic and multi-step.
+| Model · reasoning | Result | API-equivalent cost |
+|---|---|---|
+| `gpt-6.1-sol` · high | passed all four tickets | $0.88515 |
+| `gpt-5.6-terra` · medium | failed strict acceptance on GeneralGraph at 23/24 scenario groups (the dense random graph's exact weight objective) | $0.91477 |
+| `gpt-6-luna` · xhigh | complete on 3 of 4 tickets; the fourth (GeneralGraph) incomplete, run interrupted with no usage receipt | lower bound only; the fourth ticket has no cost |
 
-**Luna's long-context recall collapses.** ~41% versus ~91% for Sol and ~90%
-for Terra. Superb for high-volume well-defined items; do not point it at large
-codebases, multi-document synthesis, or anything needing recall across a big
-context. Keep Luna's inputs small and self-contained.
+Sol 6.1 cost slightly less than Terra 5.6 and passed what Terra did not. One
+benchmark of four tickets is a small sample; treat it as direction, not law.
 
-**Spark is a latency model, not a depth model.** Text-only, 128k context,
-optimized for interactive iteration. It will complete a long unattended job,
-but it is off-label for one — reach for Sol there.
+### Two traps — **measured on the 5.6 generation**
+
+These came from published long-horizon benchmarks of the 5.6 models, not from
+the 6.x slugs above. Whether they hold for the 6.x line is **unmeasured**.
+
+**Terra (5.6) was a false economy for long agentic runs.** It was sold as
+GPT-5.5-level quality at roughly half the cost, and it is cheaper per
+token, but on long-horizon coding `gpt-5.6-terra` passed 40.7% of tasks at
+~55,600 output tokens each, against `gpt-5.6-sol`'s 63.7% at ~21,000. That's
+~2.7x the tokens for fewer completions. Cheaper-per-token is not cheaper. The
+Oct 24 benchmark row above points the same way.
+
+**Luna's (5.6) long-context recall collapsed.** ~41% versus ~91% for
+`gpt-5.6-sol` and ~90% for `gpt-5.6-terra`. Superb for high-volume
+well-defined items; do not point it at large codebases, multi-document
+synthesis, or anything needing recall across a big context. Re-measure before
+assuming `gpt-6-luna` fixed it.
+
+**No latency model is offered.** The `codex`-branded fast interactive model
+earlier versions warned about is not in the list. Confirm with `--list` before
+you reach for one.
 
 ### Pairing rule
 
-When Codex both writes and reviews, use **different lineages**: let Spark or
-Terra implement and `gpt-5.6-sol` review. A model reviewing its own output
-shares its blind spots.
+When Codex both writes and reviews, use **different lineages**: let one model
+implement and a different one review. A model reviewing its own output shares
+its blind spots.
 
 ---
 
@@ -75,9 +97,15 @@ be stale or wrong.
 
 ```bash
 scripts/codex_models.sh                    # every model: slug, name, description
-scripts/codex_models.sh --model gpt-5.6-sol   # one model, full detail incl. context window
+scripts/codex_models.sh --model gpt-6.1-sol   # one model, full detail incl. context window
 scripts/codex_models.sh --list             # slugs only
 ```
+
+**What `--list` prints is also on disk as a capture:**
+`tests/fixtures/codex-models-list.txt` — the 9 slugs the command printed on
+2026-10-24, kept as the real command output. Other suites pin it as input. A
+capture is a photograph of the cache on one day; this file's tables are keyed
+to the live command, not to that file.
 
 If the cache is missing or looks stale, the fix is **one real `codex exec`
 call** — not `codex doctor`, which was the first thing tried here and verified
@@ -86,8 +114,10 @@ not to help.
 **Get the IDs exactly right.** A wrong ID returns
 `400 invalid_request: model not supported with a ChatGPT account` — which
 reads like "no access" but means "no such model." That exact mistake produced
-a false "sol/terra/luna unavailable" conclusion here on 2026-08-08; the real
-IDs are `gpt-5.6-*`, not `gpt-5.3-codex-*`, and all seven work fine.
+a false "sol/terra/luna unavailable" conclusion here on 2026-08-08: the IDs
+tried were from a `codex`-branded family that no longer exists, while the ones
+`--list` prints worked all along. Take the ID from that output, never from a
+remembered family name.
 
 A rejection costs **zero tokens** (rejected at validation). A success costs
 real quota — roughly 10k+ even for a trivial prompt. So probing an ID you
@@ -96,6 +126,9 @@ believe is wrong is free; probing broadly is not.
 ---
 
 ## 3. Commands beyond `exec`
+
+(Claude Code runs these through its shell tool. If you are Codex, these are
+your own commands.)
 
 | Command | Use it for |
 |---|---|
@@ -111,7 +144,8 @@ believe is wrong is free; probing broadly is not.
 
 ### `codex review` syntax traps — all three cost a failed run here
 
-`review` does **not** share `exec`'s flags. Verified 2026-08-08:
+`review` does **not** share `exec`'s flags. Verified 2026-08-08, and
+re-checked 2026-10-24 against `codex review --help` (no `-m`, no `-s`):
 
 1. **`-m` is rejected** — `error: unexpected argument '-m' found`. Pass the
    model as `-c model="..."` instead.
@@ -138,7 +172,7 @@ documentation defects with file:line references and P-level severities that
 | `-o, --output-last-message <FILE>` | write the final message to a file — clean capture, no stdout scraping |
 | `--json` | streaming JSON events |
 | `--oss --local-provider <ENGINE>` | **run Codex's agent loop against a local model.** Query the installed CLI's live help for supported values, then pass the engine selected by the largest usable local model inventory. |
-| `-i, --image <FILE>...` | vision input (Sol, Terra, Luna, 5.4, 5.4-mini — *not* Spark) |
+| `-i, --image <FILE>...` | vision input. Which models accept it is a fact about the live list, not about this table: the vision-capable mini model this row used to name is gone from the cache, and `references/cross-agent.md` is the better route for image work here |
 | `-s, --sandbox <MODE>` | **keep `read-only` for questions and reviews.** Default is workspace-write with approval=never — it *will* edit files. |
 | `-C, --cd <DIR>` / `--add-dir` | scope which directories are visible |
 | `-p, --profile <NAME>` | layer `$CODEX_HOME/<name>.config.toml` over the base config |
@@ -149,13 +183,13 @@ documentation defects with file:line references and P-level severities that
 
 ```bash
 # review — DIFF review. Note: NO -m, NO -s. Model goes through -c model=...
-codex review -c model="gpt-5.6-sol" --commit <SHA>      # a specific commit
-codex review -c model="gpt-5.6-sol" --uncommitted       # working tree
-codex review -c model="gpt-5.6-sol" --base main         # vs a branch
-codex review -c model="gpt-5.6-sol" "Correctness only"  # free-text, no selector
+codex review -c model="gpt-6.1-sol" --commit <SHA>      # a specific commit
+codex review -c model="gpt-6.1-sol" --uncommitted       # working tree
+codex review -c model="gpt-6.1-sol" --base main         # vs a branch
+codex review -c model="gpt-6.1-sol" "Correctness only"  # free-text, no selector
 
 # batch item with structured output -- note the stdin redirect, it is required
-codex exec -m gpt-5.6-luna -s read-only --skip-git-repo-check \
+codex exec -m gpt-6-luna -s read-only --skip-git-repo-check \
   --output-schema schema.json -o out.json "Classify this record: ..." < /dev/null
 
 # Codex's agent loop against a free local model

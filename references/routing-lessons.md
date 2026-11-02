@@ -1,6 +1,7 @@
 # Running Claude Code on local weights
 
-Read this only before trying to run Claude Code itself on local weights via `ANTHROPIC_BASE_URL`.
+Part of `claude-model-routing-1024`, which is specific to Claude Code as the
+host. Read this only before trying to run Claude Code itself on local weights via `ANTHROPIC_BASE_URL`.
 
 The one thing that does NOT work is *replacing your own inference backend* with
 a local server — running Claude Code itself on local weights via

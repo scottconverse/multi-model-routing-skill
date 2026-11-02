@@ -15,29 +15,18 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from bash_for_tests import bash_or_skip  # noqa: E402  (path set just above)
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = (ROOT / "scripts" / "benchmarks.sh").as_posix()
 
 
 def find_bash():
-    """Same resolution as test_call_local.py: on Windows `bash` is the WSL shim,
-    which cannot resolve C:/ paths. Prefer Git Bash."""
-    if sys.platform != "win32":
-        return "bash"
-    found = shutil.which("bash")
-    if found and "system32" not in found.lower() and "windowsapps" not in found.lower():
-        return found
-    git = shutil.which("git")
-    if git:
-        cand = pathlib.Path(git).resolve().parent.parent / "bin" / "bash.exe"
-        if cand.is_file():
-            return str(cand)
-    for cand in (r"C:\Program Files\Git\bin\bash.exe",
-                 r"C:\Program Files (x86)\Git\bin\bash.exe"):
-        if pathlib.Path(cand).is_file():
-            return cand
-    print("SKIP: no Git Bash found; benchmarks.sh needs a POSIX bash on Windows")
-    sys.exit(0)
+    """Same resolution as test_call_local.py, shared in bash_for_tests.py: on
+    Windows `bash` may be the WSL launcher, which cannot resolve C:/ paths, and
+    the candidate is probed with a real path before it is used."""
+    return bash_or_skip("benchmarks.sh needs a POSIX bash", SCRIPT)
 
 
 BASH = find_bash()
@@ -59,12 +48,44 @@ open-big,0.79,TestOrg
 """
 
 
-def make_cache():
+# Effort variants, spelled as the real capabilities index spells them.
+EFFORT_ROWS = """Model version,ECI Score,Model accessibility,Organization
+alpha,145.0,API access,TestOrg
+alpha_high,150.0,API access,TestOrg
+alpha_low,140.0,API access,TestOrg
+open_llama_7b,100.0,Open weights (unrestricted),TestOrg
+allefforts_high,83.0,API access,TestOrg
+allefforts_low,84.0,API access,TestOrg
+allefforts_medium,86.0,API access,TestOrg
+allefforts_minimal,90.0,API access,TestOrg
+allefforts_none,89.0,API access,TestOrg
+allefforts_xhigh,88.0,API access,TestOrg
+allefforts_max,87.0,API access,TestOrg
+allefforts_unknown,85.0,API access,TestOrg
+"""
+
+
+def make_cache(capabilities=CAPABILITIES):
     d = pathlib.Path(tempfile.mkdtemp())
-    (d / "epoch_capabilities_index.csv").write_text(CAPABILITIES, encoding="utf-8")
+    (d / "epoch_capabilities_index.csv").write_text(capabilities, encoding="utf-8")
     (d / "swe_bench_verified.csv").write_text(CODING, encoding="utf-8")
     (d / ".fetched").write_text("fixture\n", encoding="utf-8")   # fresh -> no refetch
     return d
+
+
+def table_rows(out):
+    """The data rows under the table's dashed rule, each split into fields."""
+    lines = out.splitlines()
+    rule = next((i for i, ln in enumerate(lines)
+                 if ln.strip() and set(ln.strip()) == {"-"}), None)
+    if rule is None:
+        return []
+    rows = []
+    for ln in lines[rule + 1:]:
+        if not ln.strip():
+            break
+        rows.append(ln.split())
+    return rows
 
 
 def run(*args, cache=None, timeout=120):
@@ -76,12 +97,25 @@ def run(*args, cache=None, timeout=120):
 results = []
 
 
+def _say(text):
+    """print() that cannot die on a character the console codepage lacks.
+
+    A failing check prints its detail, and the detail can be the very character the
+    check exists to find (a non-cp437 literal). On a cp1252 console print() then raised
+    UnicodeEncodeError and the run ended in a traceback about encoding instead of the
+    name of the broken check. Unencodable characters are backslash-escaped, so the red
+    line always reaches the reader. Source stays ASCII: the cp437 guard scans this file.
+    """
+    enc = sys.stdout.encoding or "ascii"
+    print(text.encode(enc, "backslashreplace").decode(enc))
+
+
 def check(name, cond, detail=""):
     results.append((name, bool(cond)))
     # ASCII only -- an em dash here is absent from cp437 (the historic cmd.exe
     # codepage) and sat in the FAILURE branch, so the harness raised
     # UnicodeEncodeError on exactly the run that had something to report.
-    print(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"  - {detail}" if detail and not cond else ""))
+    _say(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"  - {detail}" if detail and not cond else ""))
 
 
 CACHE = make_cache()
@@ -94,9 +128,39 @@ check("does not refetch when the cache is fresh", "fetching" not in r.stderr, r.
 check("highest score is listed first",
       r.stdout.find("closed-top") < r.stdout.find("open-big"), r.stdout[:200])
 check("rows with no score are skipped", "no-score" not in r.stdout)
-check("effort suffixes collapse to one row per model",
-      r.stdout.count("open-big") == 1, f"counted {r.stdout.count('open-big')}")
 check("prints the CC-BY attribution every run", "Epoch AI" in r.stdout, r.stdout[-150:])
+
+# --- reasoning-effort variants: one row per (model, effort), effort shown ----
+# "alpha" has a bare row and two effort rows. "open_llama_7b" is a real model id
+# whose underscore is not an effort suffix. "allefforts" carries every effort word
+# the script splits off, so a word that drops out of the list fails here.
+EFFORT_CACHE = make_cache(EFFORT_ROWS)
+r = run("--limit", "50", cache=EFFORT_CACHE)
+rows = table_rows(r.stdout)
+header = next((ln.split() for ln in r.stdout.splitlines() if ln.split()[:1] == ["model"]), [])
+check("the table has an effort column between model and score",
+      header == ["model", "effort", "score", "access"], r.stdout[:200])
+check("effort variants stay separate rows",
+      sorted(t[1] for t in rows if t[0] == "alpha") == ["default", "high", "low"],
+      f"rows={rows[:6]}")
+check("effort column carries the suffix, and default when there is none",
+      sorted((t[1], t[2]) for t in rows if t[0] == "alpha")
+      == [("default", "145.00"), ("high", "150.00"), ("low", "140.00")],
+      f"rows={rows[:6]}")
+check("every effort word the script knows is split off",
+      sorted(t[1] for t in rows if t[0] == "allefforts")
+      == sorted(["high", "low", "medium", "xhigh", "max", "minimal", "none", "unknown"]),
+      f"rows={rows}")
+check("an underscore that is not an effort suffix stays in the model id",
+      [t[:2] for t in rows if t[0].startswith("open")] == [["open_llama_7b", "default"]],
+      f"rows={rows}")
+r2 = run("--model", "open_llama", "--limit", "50", cache=EFFORT_CACHE)
+check("--model finds a model whose id has a non-effort underscore",
+      table_rows(r2.stdout) == [["open_llama_7b", "default", "100.00", "OPEN"]], r2.stdout[:200])
+r2 = run("--model", "alpha", "--limit", "50", cache=EFFORT_CACHE)
+check("--model still matches every effort row of a model",
+      sorted((t[0], t[1]) for t in table_rows(r2.stdout))
+      == [("alpha", "default"), ("alpha", "high"), ("alpha", "low")], r2.stdout[:200])
 
 # --- FINDING-002: a bad --limit must not leak a traceback -------------------
 for bad in ("abc", "0", "-5", "3.5"):
@@ -222,6 +286,19 @@ check("a missing measure file is reported, not a traceback",
       r.returncode != 0 and "Traceback" not in (r.stdout + r.stderr)
       and "not in the cache" in r.stderr, r.stderr[:160])
 
+# --- measures whose CSV has no mean_score column --------------------------
+# The real terminalbench file scores in "Accuracy mean" and aider in "Percent
+# correct". Reading only mean_score crashed both with KeyError.
+for measure, fname, col in (("terminal", "terminalbench_external.csv", "Accuracy mean"),
+                            ("aider", "aider_polyglot_external.csv", "Percent correct")):
+    d = make_cache()
+    (d / fname).write_text(f"Model version,{col},Organization\nalpha_high,0.61,TestOrg\n",
+                           encoding="utf-8")
+    r = run("--measure", measure, cache=d)
+    check(f"--measure {measure} reads its {col!r} column",
+          r.returncode == 0 and "alpha" in r.stdout and "Traceback" not in r.stderr,
+          (r.stdout + r.stderr)[-200:])
+
 # --- every measure the script advertises must be documented -----------------
 docs = (ROOT / "references" / "benchmarks.md").read_text(encoding="utf-8")
 # Look for each value in a `--measure` table cell, not just anywhere in the
@@ -237,6 +314,7 @@ check("the --open limitation is documented",
       or "only works with `capabilities`" in docs)
 
 shutil.rmtree(CACHE, ignore_errors=True)
+shutil.rmtree(EFFORT_CACHE, ignore_errors=True)
 
 print()
 bad = [n for n, ok in results if not ok]

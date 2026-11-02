@@ -160,7 +160,10 @@ if not os.path.isfile(path):
 
 rows = list(csv.DictReader(open(path, encoding="utf-8")))
 if col not in (rows[0] if rows else {}):
-    col = next((c for c in rows[0] if "score" in c.lower()), col)
+    # Epoch names the score column differently per file: "mean_score",
+    # "Accuracy mean" (terminalbench), "Percent correct" (aider).
+    col = next((c for c in rows[0] if "score" in c.lower()), None) or           next((c for c in rows[0]
+                if c.lower() in ("accuracy mean", "percent correct")), col)
 
 name_col = "Model version" if "Model version" in rows[0] else list(rows[0])[0]
 acc_col  = "Model accessibility" if "Model accessibility" in rows[0] else None
@@ -180,31 +183,46 @@ if open_only and acc_col is None:
              f"  Use --measure capabilities for open/closed filtering, "
              f"or drop --open.")
 
+# Reasoning-effort suffixes as Epoch writes them in its capabilities index
+# (seen in the cached file, fetched 2026-08-09): low, medium, high, xhigh, max,
+# minimal, none, and unknown (the variant whose effort is listed as unknown).
+# Only a trailing segment on this list is split off. Any other
+# underscore belongs to the model id (open_llama_7b), and so does a budget label
+# such as claude-sonnet-4-6_16K, which is not an effort level.
+EFFORTS = ("low", "medium", "high", "xhigh", "max", "minimal", "none", "unknown")
+
+def split_effort(model_id):
+    base, sep, tail = model_id.rpartition("_")
+    if sep and base and tail in EFFORTS:
+        return base, tail
+    return model_id, "default"
+
 best = {}
 for r in rows:
     try:
         score = float(r[col])
     except (TypeError, ValueError):
         continue
-    # Epoch suffixes reasoning-effort variants (…_high, …_max); collapse them.
-    name = r[name_col].rsplit("_", 1)[0]
+    # One row per (model, effort): the effort is shown, never folded away.
+    name, effort = split_effort(r[name_col])
     acc = (r.get(acc_col) or "") if acc_col else ""
     if filt and filt not in name.lower():
         continue
     if open_only and "open" not in acc.lower():
         continue
-    if name not in best or score > best[name][0]:
-        best[name] = (score, acc)
+    key = (name, effort)
+    if key not in best or score > best[key][0]:
+        best[key] = (score, acc)
 
 if not best:
     sys.exit("benchmarks.sh: nothing matched")
 
 print(f"  {measure}  ({fn})")
-print("  " + "model".ljust(44) + "score".rjust(9) + "   access")
+print("  " + "model".ljust(48) + "effort".ljust(10) + "score".rjust(9) + "   access")
 print("  " + "-" * 78)
-for name, (score, acc) in sorted(best.items(), key=lambda kv: -kv[1][0])[:int(os.environ["LIMIT"])]:
+for (name, effort), (score, acc) in sorted(best.items(), key=lambda kv: (-kv[1][0], kv[0]))[:int(os.environ["LIMIT"])]:
     tag = "OPEN" if "open" in acc.lower() else ("api" if acc else "")
-    print(f"  {name[:43]:<44}{score:>9.2f}   {tag}")
+    print(f"  {name[:47]:<48}{effort:<10}{score:>9.2f}   {tag}")
 
 stamp = os.path.join(cache, ".fetched")
 age = int((time.time() - os.path.getmtime(stamp)) // 86400) if os.path.isfile(stamp) else -1

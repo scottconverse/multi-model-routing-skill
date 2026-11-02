@@ -2,7 +2,13 @@
 
 This reference keeps the local-model path engine-neutral. Do not assume a
 particular local LLM engine; use the engine discovery and model-inventory
-rules below with whatever is installed on the machine.
+rules below with whatever is installed on the machine. It is part of
+`claude-model-routing-1024`, the Claude Code routing skill.
+
+**Finding Ollama.** Ollama listens on `127.0.0.1:11434`. `scripts/tier_resolve.py`
+tries `127.0.0.1` first, then `[::1]`, and accepts an address only if its reply
+identifies Ollama. Another server on that port is rejected by name, never used.
+Don't assume the port belongs to a given engine; check what answered.
 
 ## 1. Discover the largest usable local inventory
 
@@ -22,6 +28,17 @@ Installed on disk does not necessarily mean available: the engine may be
 stopped, the model may not fit in RAM/VRAM, or the model may lack the required
 capability. Count a model only after the engine can list it and the model has
 passed the smoke test.
+
+**A listed id can also be one this machine must not load.** Some ids in a local
+inventory are not general-purpose models: another harness's private profiles,
+models that carry their own context settings, anything that has already caused a
+problem when reached from outside the tool that owns it. Those belong in
+`references/local-excludes` (one glob per line, git-ignored, per machine). They
+are rejected rather than counted, and they stay in the record with the file and
+line that rejected them — an id that disappears from a candidate list with no
+reason reads exactly like an engine that never served it, which is a machine
+problem worth seeing. `scripts/tier_resolve.py` applies this list; by hand,
+check it before trusting an inventory.
 
 ## 2. Call a compatible local endpoint
 

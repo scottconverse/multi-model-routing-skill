@@ -11,11 +11,13 @@ import json
 import os
 import tempfile
 import pathlib
-import shutil
 import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from bash_for_tests import bash_or_skip  # noqa: E402  (path set just above)
 
 # as_posix() so the path survives being handed to bash on Windows, where
 # backslashes would be swallowed as escapes ("C:\Users" -> "C:Users").
@@ -26,30 +28,16 @@ SCRIPT = (pathlib.Path(__file__).resolve().parent.parent / "scripts" / "call_loc
 def find_bash():
     """Locate a bash that can reach this script and our localhost servers.
 
-    On Windows, `bash` on PATH is usually the WSL shim (System32\\bash.exe).
-    That's the wrong bash here twice over: it can't resolve C:/ paths, and
-    under WSL2 its 127.0.0.1 is a different loopback than the one the mock
-    servers below bind to. So prefer Git Bash, which shares both with us.
+    The resolution lives in bash_for_tests.py, shared with the other three
+    suites, and it *proves* the candidate can read SCRIPT before returning it.
+    Being on PATH is not enough: a WSL launcher reached by any route other than
+    a System32 path string passed the old name check and then reported
+    "No such file or directory" for a C:/ path that was right there. That
+    launcher is also wrong here for a second reason -- under WSL2 its
+    127.0.0.1 is a different loopback than the mock servers below bind to --
+    so the fallback to Git Bash is the point, not the consolation prize.
     """
-    if sys.platform != "win32":
-        return "bash"
-    found = shutil.which("bash")
-    if found and "system32" not in found.lower() and "windowsapps" not in found.lower():
-        return found
-    git = shutil.which("git")  # ...\Git\cmd\git.exe -> ...\Git\bin\bash.exe
-    if git:
-        cand = pathlib.Path(git).resolve().parent.parent / "bin" / "bash.exe"
-        if cand.is_file():
-            return str(cand)
-    for cand in (r"C:\Program Files\Git\bin\bash.exe",
-                 r"C:\Program Files (x86)\Git\bin\bash.exe"):
-        if pathlib.Path(cand).is_file():
-            return cand
-    # Exit 0: no POSIX bash is a legitimate skip, not a failed assertion. A
-    # non-zero exit here would show up as a red build on machines that simply
-    # can't run the script.
-    print("SKIP: no Git Bash found; call_local.sh needs a POSIX bash on Windows")
-    sys.exit(0)
+    return bash_or_skip("call_local.sh needs a POSIX bash", SCRIPT)
 
 
 BASH = find_bash()
@@ -78,7 +66,13 @@ def make(messages_status, messages_body=None, chat_body=None, stall=False):
             self.reply(404, {})
 
         def reply(self, code, obj):
-            data = json.dumps(obj if obj is not None else {}).encode()
+            # bytes are sent verbatim -- a proxy answering 200 with an HTML error
+            # page. Anything else is JSON, encoded UTF-8 with non-ASCII left alone,
+            # because that is what a real server sends; escaped \uXXXX is pure
+            # ASCII and would make the decoding question unaskable.
+            data = (obj if isinstance(obj, bytes)
+                    else json.dumps(obj if obj is not None else {},
+                                    ensure_ascii=False).encode("utf-8"))
             self.send_response(code)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(data)))
@@ -96,14 +90,18 @@ def serve(port, handler):
     return srv
 
 
-def run(port, env=None, max_tokens="100", prompt="hi", stdin=None):
+def run(port, env=None, max_tokens="100", prompt="hi", stdin=None, model="m"):
     full = None
     if env:
         import os
         full = {**os.environ, **env}
-    return subprocess.run([BASH, SCRIPT, f"http://127.0.0.1:{port}", "m", prompt, max_tokens],
-                          capture_output=True, text=True, timeout=180, env=full,
-                          input=stdin)
+    # encoding="utf-8" explicitly: text=True alone decodes the child's pipe with
+    # the LOCALE codepage (cp1252 on Windows). The script pins its own stdout to
+    # UTF-8, so a reply with an accent in it would come back as mojibake and a
+    # correct script would look broken.
+    return subprocess.run([BASH, SCRIPT, f"http://127.0.0.1:{port}", model, prompt, max_tokens],
+                          capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=180, env=full, input=stdin)
 
 
 class EchoHandler(BaseHTTPRequestHandler):
@@ -234,7 +232,217 @@ assert r.returncode == 1, ("forced anthropic must not fall back", r.returncode, 
 r = run(18819, env={"CALL_LOCAL_DIALECT": "sideways"})
 assert r.returncode == 1 and "must be auto" in r.stderr, r.stderr[:200]
 
+# --- the eight behaviours no copy of this seam used to defend ---------------
+# A cross-seam mutation survey (wfw-triad/outputs/A2-mutation-survey.md §3) found
+# S4, S5, S7, S8, S11, S12, S15 and S16 surviving the mutation on BOTH this script
+# and WorkflowWright's openai-compat driver: de-duplicating to either copy would
+# have left them defended by nothing. Both copies ship, so both are bound. The
+# WorkflowWright half is tests/test_backends.py in the enclosing repository.
+
+class BodyEchoHandler(BaseHTTPRequestHandler):
+    """Reports the model and max_tokens the request carried, so the check is on
+    what ARRIVED rather than on what the caller meant to send."""
+
+    def do_POST(self):
+        req = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
+        text = (f"MODEL={req.get('model')} MAX={req.get('max_tokens')} "
+                f"HAS_MAX={'max_tokens' in req}")
+        data = json.dumps({"content": [{"type": "text", "text": text}],
+                           "usage": {"input_tokens": 1, "output_tokens": 1}}).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *a):
+        pass
+
+
+# S4 and S5. A dropped ceiling leaves the server's own default in force, and a
+# dropped or substituted model id still returns a 200 and a plausible answer --
+# on both counts only the request itself can show it.
+serve(18821, BodyEchoHandler)
+r = run(18821, max_tokens="777", model="qwen3:cloud")
+assert r.returncode == 0, ("body echo failed", r.returncode, r.stderr[-300:])
+assert "MODEL=qwen3:cloud" in r.stdout, ("S5: requested model id did not arrive",
+                                         r.stdout.strip()[:200])
+assert "MAX=777" in r.stdout and "HAS_MAX=True" in r.stdout, (
+    "S4: max_tokens did not arrive", r.stdout.strip()[:200])
+
+# S7. Reasoning and tool-use blocks arrive in the same content list as the answer;
+# joining them in turns hidden reasoning into the recorded reply. The second block
+# is the decoy: a non-text type carrying a `text` key, so a missing filter gives a
+# WRONG answer rather than merely an odd one.
+serve(18822, make(200, {"content": [
+    {"type": "thinking", "thinking": "SECRET-REASONING"},
+    {"type": "reasoning", "text": "SECRET-DECOY"},
+    {"type": "tool_use", "name": "read_file", "input": {"path": "/etc/passwd"}},
+    {"type": "text", "text": "the answer"},
+]}))
+r = run(18822)
+assert r.returncode == 0, ("S7 case failed", r.returncode, r.stderr[-300:])
+assert r.stdout.strip() == "the answer", ("S7: only text blocks are the answer",
+                                          r.stdout.strip()[:200])
+
+# S8. A non-list `content` is no blocks, not something to iterate. Without the
+# guard, `for b in 42` raises TypeError and the traceback replaces the diagnostic.
+serve(18823, make(200, {"content": 42}))
+r = run(18823)
+assert r.returncode == 2, ("S8: non-list content must be a clean empty reply",
+                           r.returncode, r.stdout[:200])
+assert "Traceback" not in r.stderr, ("S8: must not leak a traceback", r.stderr[-300:])
+
+# S11. A 200 carrying no usable OpenAI reply is a failure naming the shape; an
+# exception out of the reader takes the caller's bookkeeping with it. Three
+# shapes, because they raise three different exceptions inside the reader and a
+# guard that catches only one of them still ends the run in a traceback: an empty
+# choices LIST (IndexError), a choice with no message (KeyError), and choices
+# that is not a list at all (TypeError).
+for port, body, shape in ((18824, {"choices": []}, "empty choices list"),
+                          (18828, {"choices": [{}]}, "choice with no message"),
+                          (18829, {"choices": "nope"}, "choices is not a list")):
+    serve(port, make(200, body))
+    r = run(port)
+    assert r.returncode == 1, (f"S11 ({shape}): malformed reply must fail",
+                               r.returncode, r.stdout[:200])
+    assert "malformed OpenAI-format response" in r.stderr, (shape, r.stderr[-300:])
+    assert "Traceback" not in r.stderr, (f"S11 ({shape}): must not leak a traceback",
+                                         r.stderr[-300:])
+
+# S12. The key list is the whole diagnostic: a gateway answering {"detail": ...}
+# is otherwise indistinguishable from a broken script.
+serve(18825, make(200, {"detail": "not a chat completion"}))
+r = run(18825)
+assert r.returncode == 1, (r.returncode, r.stderr[-200:])
+assert "unrecognized response shape (keys: detail)" in r.stderr, r.stderr[-300:]
+
+# S15. A proxy in front of the model answers 200 with an HTML page; the caller has
+# to be told that, not handed a JSON exception.
+serve(18826, make(200, b"<html><body>503 Service Unavailable</body></html>"))
+r = run(18826)
+assert r.returncode == 1, ("S15: non-JSON 200 must fail", r.returncode, r.stdout[:200])
+assert "not JSON" in r.stderr, r.stderr[-300:]
+assert "Traceback" not in r.stderr, ("S15: must not leak a traceback", r.stderr[-300:])
+
+# S16. Models answer in their own language. Read through the console's codepage
+# (cp1252 here) a paid-for reply becomes mojibake or dies after the HTTP 200.
+# The expected text is decoded from ASCII escapes rather than written out: this
+# file is scanned by test_install.py for string literals a cp437 console could
+# not print, and the check is right to flag one even here, where the value is
+# only ever compared and never printed.
+UTF8_ANSWER = json.loads(
+    r'"caf\u00e9 \u2014 na\u00efve \u2713 5\u20ac"')
+
+serve(18827, make(200, {"content": [{"type": "text", "text": UTF8_ANSWER}]}))
+r = run(18827)
+assert r.returncode == 0, ("S16 case failed", r.returncode, r.stderr[-300:])
+assert r.stdout.strip() == UTF8_ANSWER, ("S16: reply decoded as UTF-8",
+                                         r.stdout.strip()[:200])
+
+# --- CALL_LOCAL_EFFORT ------------------------------------------------------
+class EffortHandler(BaseHTTPRequestHandler):
+    """Records every request body it receives. With reject_effort set, a request
+    carrying an effort field gets a 400 that names the field, as a strict
+    endpoint would; the same request without it succeeds."""
+    reject_effort = False
+
+    def do_POST(self):
+        req = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
+        self.server.seen.append((self.path, req))
+        has = "output_config" in req or "reasoning_effort" in req
+        if self.reject_effort and has:
+            field = "output_config" if "output_config" in req else "reasoning_effort"
+            return self.reply(400, {"error": {"message": f"Unknown field: {field}"}})
+        self.reply(200, ANTHROPIC_OK if self.path == "/v1/messages" else OPENAI_OK)
+
+    def reply(self, code, obj):
+        data = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *a):
+        pass
+
+
+class RejectingEffortHandler(EffortHandler):
+    reject_effort = True
+
+
+def serve_recording(port, handler):
+    srv = serve(port, handler)
+    srv.seen = []
+    return srv
+
+
+eff_ok = serve_recording(18831, EffortHandler)
+eff_400 = serve_recording(18832, RejectingEffortHandler)
+OAI = {"CALL_LOCAL_DIALECT": "openai"}
+ANT = {"CALL_LOCAL_DIALECT": "anthropic"}
+
+# unset: no effort field in either dialect, receipt says default
+for env in (OAI, ANT):
+    eff_ok.seen.clear()
+    r = run(18831, env=env)
+    assert r.returncode == 0, ("effort unset", env, r.stderr[-300:])
+    assert len(eff_ok.seen) == 1, eff_ok.seen
+    (_, req), = eff_ok.seen
+    assert "reasoning_effort" not in req and "output_config" not in req, ("unset must send nothing", req)
+    assert "effort=default" in r.stderr, r.stderr
+
+# openai dialect sends reasoning_effort, and the receipt shows it
+eff_ok.seen.clear()
+r = run(18831, env={**OAI, "CALL_LOCAL_EFFORT": "low"})
+assert r.returncode == 0, r.stderr[-300:]
+(path, req), = eff_ok.seen
+assert path == "/v1/chat/completions" and req["reasoning_effort"] == "low", (path, req)
+assert "output_config" not in req, req
+assert "[receipt] in=5 out=3 effort=low" in r.stderr, r.stderr
+
+# anthropic dialect sends output_config.effort, and the receipt shows it
+eff_ok.seen.clear()
+r = run(18831, env={**ANT, "CALL_LOCAL_EFFORT": "xhigh"})
+assert r.returncode == 0, r.stderr[-300:]
+(path, req), = eff_ok.seen
+assert path == "/v1/messages" and req["output_config"] == {"effort": "xhigh"}, (path, req)
+assert "reasoning_effort" not in req, req
+assert "[receipt] in=5 out=3 effort=xhigh" in r.stderr, r.stderr
+
+# a 400 naming the field: exactly one retry without it, a warning, and a
+# receipt that says default because that is what actually ran
+for env, field in ((ANT, "output_config"), (OAI, "reasoning_effort")):
+    eff_400.seen.clear()
+    r = run(18832, env={**env, "CALL_LOCAL_EFFORT": "high"})
+    assert r.returncode == 0, ("400 retry", env, r.returncode, r.stderr[-300:])
+    assert len(eff_400.seen) == 2, ("exactly one retry", [q for _, q in eff_400.seen])
+    assert field in eff_400.seen[0][1] and field not in eff_400.seen[1][1], eff_400.seen
+    assert "warning" in r.stderr and "effort dropped" in r.stderr, r.stderr
+    assert "effort=default" in r.stderr, r.stderr
+
+# a 400 that does not name the field is a real failure: no retry
+eff_ok2 = serve_recording(18833, make(400))
+r = run(18833, env={**ANT, "CALL_LOCAL_EFFORT": "high"})
+assert r.returncode == 1 and "dropped" not in r.stderr, (r.returncode, r.stderr[-300:])
+
+# an invalid value is a usage error and never reaches the server
+eff_ok.seen.clear()
+r = run(18831, env={**OAI, "CALL_LOCAL_EFFORT": "turbo"})
+assert r.returncode == 1 and "CALL_LOCAL_EFFORT must be" in r.stderr, (r.returncode, r.stderr[-300:])
+assert not eff_ok.seen, "invalid effort must not send a request"
+for good in ("low", "medium", "high", "xhigh", "max", "none", "minimal"):
+    r = run(18831, env={**OAI, "CALL_LOCAL_EFFORT": good})
+    assert r.returncode == 0 and f"effort={good}" in r.stderr, (good, r.stderr[-200:])
+
 print("PASS: anthropic, openai 404-fallback, 405-fallback, empty-reply, "
       "error-body, null-content, stall-timeout, big-prompt-stdin, "
       "big-prompt-file, literal-prompt, missing-prompt-file, "
-      "dialect-auto, dialect-openai, dialect-anthropic, dialect-invalid")
+      "dialect-auto, dialect-openai, dialect-anthropic, dialect-invalid, "
+      "request-carries-model-id, request-carries-max-tokens, "
+      "only-text-blocks-are-the-answer, "
+      "non-list-content-is-no-blocks, malformed-openai-reply, "
+      "unrecognized-shape-names-keys, non-json-200-body, utf8-reply, "
+      "effort-unset, effort-openai, effort-anthropic, effort-400-retry, "
+      "effort-invalid, effort-in-receipt")

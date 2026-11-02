@@ -1,0 +1,30 @@
+# Local-model exclude list -- PER MACHINE.
+#
+# This is the TEMPLATE. Your install creates `local-excludes` beside it (or
+# copy this file there yourself) and you edit THAT copy: this .example is
+# tracked and ships with the skill, your copy is git-ignored and never
+# committed, so no machine's private ids ever reach the repository.
+#
+# One glob per line. Blank lines and lines starting with "#" are ignored.
+# A local model id that matches any pattern is REJECTED for the local tier, and
+# the record shows the line that did it:
+#
+#     openai-compat/halo/qwen3.8-27b    rejected    excluded by <this file>:31
+#     (pattern 'halo/*'): ...
+#
+# It is never silently dropped. A model that vanishes from the candidate list
+# with no reason is indistinguishable from an engine that never served it, and
+# the second is a machine problem worth seeing.
+#
+# What belongs here: ids this machine must not load from a general-purpose
+# local tier -- private profiles owned by another harness, models that carry
+# their own context settings, anything that has already caused an incident when
+# reached from outside the tool that owns it. It is a machine fact, so it is
+# never shipped: the product must not know your model names.
+#
+# The syntax, as a comment so that installing this template excludes nothing --
+# delete the leading "#" in YOUR copy, and only if your machine has such ids:
+#
+# halo/*
+# other-harness-*
+# *-private-*

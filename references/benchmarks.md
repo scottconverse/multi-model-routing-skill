@@ -68,6 +68,25 @@ Two environment variables: `BENCHMARKS_CACHE` (default
 is the manual override for the second; you rarely need it, since a run older
 than the max age refetches on its own.
 
+### Reading the output
+
+Each row is one model at one reasoning-effort level:
+
+| Column | Meaning |
+|---|---|
+| `model` | the model id with its effort suffix removed |
+| `effort` | the suffix on the model id: `low`, `medium`, `high`, `xhigh`, `max`, `minimal`, `none`, or `unknown` (the variant whose effort is listed as unknown). `default` means the id has no suffix |
+| `score` | the score on the chosen `--measure` (ECI for `capabilities`) |
+| `access` | `OPEN` for open weights, `api` for API access, blank when the data records no accessibility for the row |
+
+A model Epoch measured at several effort levels gets one row per level, so one
+model can take several places in the top list. `--model` matches the model
+name, so `--model deepseek` returns every effort row of every DeepSeek model.
+
+Only the effort words above are split off a model id. Any other underscore stays
+in the name. A budget label such as `_16K`, or a `_thinking` suffix, is not an
+effort level, so that row shows as its own model with effort `default`.
+
 ### The `--measure` values
 
 `scripts/benchmarks.sh --list` prints these; they are named here so you can

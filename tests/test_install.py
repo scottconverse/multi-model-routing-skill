@@ -16,7 +16,10 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 INSTALL = ROOT / "install.py"
-SKILL = "multi-model-routing"
+SKILL = "claude-model-routing-1024"
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from bash_for_tests import find_bash as _find_bash  # noqa: E402
 
 
 def force_rmtree(p):
@@ -71,6 +74,19 @@ results = []
 skipped = []
 
 
+def _say(text):
+    """print() that cannot die on a character the console codepage lacks.
+
+    A failing check prints its detail, and the detail can be the very character the
+    check exists to find (a non-cp437 literal). On a cp1252 console print() then raised
+    UnicodeEncodeError and the run ended in a traceback about encoding instead of the
+    name of the broken check. Unencodable characters are backslash-escaped, so the red
+    line always reaches the reader. Source stays ASCII: the cp437 guard scans this file.
+    """
+    enc = sys.stdout.encoding or "ascii"
+    print(text.encode(enc, "backslashreplace").decode(enc))
+
+
 def check(name, cond, detail=""):
     results.append((name, bool(cond), detail))
     # ASCII only. The em dash that used to sit here is absent from cp437, the
@@ -79,7 +95,7 @@ def check(name, cond, detail=""):
     # to deliver, replacing the name of the broken check with a traceback about
     # character encoding. Same defect install.py was fixed for; it survived
     # here because the guard enforcing the rule read install.py BY NAME.
-    print(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"  - {detail}" if detail and not cond else ""))
+    _say(f"  {'ok  ' if cond else 'FAIL'} {name}" + (f"  - {detail}" if detail and not cond else ""))
 
 
 # Check names live in one place each, so a skip can never announce a name that
@@ -160,6 +176,53 @@ with tempfile.TemporaryDirectory() as td:
                for b in backups)
     check("the real accumulated notes survive a second cycle", kept)
 
+# ── 1.2b the exclude list is per-machine too, and gets the same protection ───
+# Same three failures as local-notes.md, one file over: an install that did not
+# create it would leave the local tier offering this machine's private ids; one
+# that overwrote it would delete the exclusion somebody wrote after an incident;
+# one that pruned or deleted it on uninstall would do the same thing more
+# quietly. The template must also stay inert -- an active pattern in it would
+# exclude that id on EVERY machine that installs the skill.
+with tempfile.TemporaryDirectory() as td:
+    t = pathlib.Path(td)
+    skills = t / ".claude" / "skills"
+    d = skills / SKILL
+    excl = d / "references" / "local-excludes"
+
+    run("--project", str(t))
+    check("install creates this machine's local-excludes from the template",
+          excl.is_file(), str(excl))
+    check("...and the created copy excludes nothing until you edit it -- every"
+          " line is still a comment",
+          excl.is_file() and not [ln for ln in excl.read_text(encoding="utf-8").splitlines()
+                                  if ln.strip() and not ln.strip().startswith("#")])
+
+    excl.write_text("# my machine\nhalo/*\n", encoding="utf-8")
+    run("--project", str(t))                       # reinstall over the top
+    # Guarded rather than a bare read: on the red run the file does not exist,
+    # and a traceback here would end the suite instead of reporting the checks
+    # that follow -- the defect the em-dash in this file's own failure branch
+    # already caused once.
+    check("reinstalling never overwrites the exclude list you edited",
+          excl.is_file() and "halo/*" in excl.read_text(encoding="utf-8"))
+    check("...and pruning keeps it, like local-notes.md",
+          excl.is_file())
+
+    run("--project", str(t), "--uninstall")
+    backups = sorted(p for p in skills.glob(f"{SKILL}.local-excludes*"))
+    check("uninstall preserves your exclude list beside the install",
+          any("halo/*" in b.read_text(encoding="utf-8", errors="replace")
+              for b in backups), f"found {[b.name for b in backups]}")
+
+    run("--project", str(t))
+    excl.write_text("# my machine\nother-harness-*\n", encoding="utf-8")
+    run("--project", str(t), "--uninstall")
+    backups = sorted(p for p in skills.glob(f"{SKILL}.local-excludes*"))
+    check("a second cycle adds a backup instead of overwriting the first",
+          len(backups) >= 2 and any("halo/*" in b.read_text(encoding="utf-8", errors="replace")
+                                    for b in backups),
+          f"found {[b.name for b in backups]}")
+
 # ── 1.3 an installed copy must be able to uninstall itself ───────────────────
 # install.py was absent from PAYLOAD, so an install had no uninstaller in it.
 with tempfile.TemporaryDirectory() as td:
@@ -222,28 +285,22 @@ else:
 # the identical "unexpected token" this file's problems actually produced.
 def find_bash():
     """Same resolution as test_call_local.py and test_benchmarks.py: on
-    Windows `bash` is the WSL shim, which cannot resolve C:/ paths."""
-    if sys.platform != "win32":
-        return "bash"
-    found = shutil.which("bash")
-    if found and "system32" not in found.lower() and "windowsapps" not in found.lower():
-        return found
-    git = shutil.which("git")
-    if git:
-        cand = pathlib.Path(git).resolve().parent.parent / "bin" / "bash.exe"
-        if cand.is_file():
-            return str(cand)
-    for cand in (r"C:\Program Files\Git\bin\bash.exe",
-                 r"C:\Program Files (x86)\Git\bin\bash.exe"):
-        if pathlib.Path(cand).is_file():
-            return cand
-    return None
+    Windows `bash` may be the WSL launcher, which cannot resolve C:/ paths.
+
+    The candidate is probed against scripts/ before it is returned -- being on
+    PATH is not evidence that it can read a C:/ path, and a launcher that
+    cannot reported it as "No such file or directory" for a script that was
+    sitting right there. None here, rather than an exit, because this suite has
+    one check that needs bash and 33 that do not.
+    """
+    return _find_bash("every shipped script must be syntactically valid bash",
+                      probe=ROOT / "scripts")
 
 
 bash_bin = find_bash()
 if bash_bin is None:
     skip("every shipped script is syntactically valid bash",
-         "no POSIX bash found on this machine")
+         "no POSIX bash found that can read this tree")
 else:
     # git ls-files ALONE only sees tracked files. That is precisely what let
     # this guard ship blind to codex_models.sh itself -- brand new, untracked
@@ -301,7 +358,54 @@ else:
 # of the name of the broken check. Fourth outing for the by-name habit, after
 # the exec-bit guard, shellcheck and NOT_SHIPPED. Enumerate from the repo, and
 # fall back to PAYLOAD so an installed copy still checks what it shipped.
-py_files = git_run("ls-files", "*.py", cwd=ROOT)
+# One declared root for BOTH repo-wide guards below (cp437 literals, payload drift): install.py's
+# REPO_SUBTREE. git is always asked with cwd=ROOT, so it lists only that subtree.
+sys.path.insert(0, str(ROOT))
+import install as installer  # noqa: E402
+
+
+def why_not_the_repo():
+    """None when ROOT is this repo's own checkout, else the reason it isn't.
+
+    Two separate failure modes, and only checking for the first left the
+    second failing loudly:
+
+    1. NO git. `git ls-files` outside a repository exits 128 with EMPTY
+       stdout. Ignoring the return code turned "git cannot answer" into
+       "nothing is unaccounted for", so the guard printed ok in every
+       installed copy -- exactly where tests/ ships, for users to verify their
+       own install.
+    2. The WRONG git. Installed under a user's own project (`--project`, which
+       install.py documents), git succeeds and enumerates THEIR repo. The
+       guard then failed, naming `references/local-notes.md` -- the file the
+       installer had just created for them on purpose -- as unaccounted for.
+       A false alarm on the verification path is worse than a silent pass.
+
+    So test identity, not availability. This is repo-development machinery; it
+    runs only in the repo.
+    """
+    r = git_run("rev-parse", "--show-toplevel", cwd=ROOT)
+    if r is None:
+        return "git is not installed, so it cannot enumerate the repo"
+    if r.returncode != 0:
+        return "not a git checkout, so git cannot enumerate the repo"
+    top = pathlib.Path(r.stdout.strip()).resolve()
+    # The declared subtree, not the toplevel: install.py says where this skill lives inside
+    # its repository (REPO_SUBTREE), so a merged repo can own just its own directory while an
+    # install under someone else's project still reads as a different repository.
+    owned = (top / installer.REPO_SUBTREE).resolve()
+    if owned != ROOT.resolve():
+        return (f"this is an install inside a different repository ({top}), or REPO_SUBTREE="
+                f"{installer.REPO_SUBTREE!r} does not name where this skill lives in it")
+    return None
+
+
+def git_files(*args):
+    r = git_run("ls-files", *args, cwd=ROOT)
+    return r.stdout.split() if r is not None and r.returncode == 0 else None
+
+scope_reason = why_not_the_repo()
+py_files = git_run("ls-files", "*.py", cwd=ROOT) if scope_reason is None else None
 if py_files is not None and py_files.returncode == 0 and py_files.stdout.split():
     scan = py_files.stdout.split()
 else:
@@ -358,51 +462,39 @@ check(f"string literals are cp437-safe across all {len(scan)} shipped .py files"
 # ship. That is the same drift that left the 0.3.0 and 0.3.1 docs behind the
 # work, one layer down. Every tracked file must be shipped or explicitly
 # excluded — "forgotten" is no longer a state this repo can be in.
-sys.path.insert(0, str(ROOT))
-import install as installer  # noqa: E402
-
 SHIPPED = set(installer.PAYLOAD)
+
+# A per-machine file must never be shipped, and its template must be. The drift
+# guard below covers the template (a tracked file that is neither shipped nor
+# excluded); this names the other half, because a .gitignore edit that
+# un-ignored local-excludes would ship one machine's model names with no other
+# check noticing.
+# Both read from install.py's own lists rather than repeating the paths here --
+# and they sit AFTER the import, because this file has already been bitten once
+# by using a name before its own assignment.
+check("the per-machine exclude list is not in PAYLOAD",
+      "references/local-excludes" not in SHIPPED)
+check("...and its template is, so an install can create it",
+      "references/local-excludes.example" in SHIPPED)
+# getattr, not a direct attribute read: on the red run this name does not
+# exist, and an AttributeError would end the suite here -- losing the drift
+# guard below, which is the one check that would name the real problem. The
+# `bool(per_machine) and` is what stops the emptiness from passing vacuously.
+per_machine = getattr(installer, "PER_MACHINE", None)
+check("install.py declares its per-machine files in one place, so creating,"
+      " pruning and preserving them cannot drift apart",
+      isinstance(per_machine, list) and len(per_machine) >= 2
+      and all(isinstance(e, tuple) and len(e) == 2 for e in per_machine),
+      f"{per_machine!r}")
+check("...and every one of them has a template in PAYLOAD, or install cannot"
+      " create it",
+      bool(per_machine) and all(t in SHIPPED for _, t in per_machine),
+      f"{[t for _, t in (per_machine or []) if t not in SHIPPED]}")
 
 # No extension filter: the guard's set must be the SAME set prune operates on,
 # or the two drift apart and the guard stops meaning anything. Every tracked
 # file is named in one list or the other -- .gitignore, .gitattributes,
 # docs/index.html, docs/.nojekyll and the workflow included.
-def why_not_the_repo():
-    """None when ROOT is this repo's own checkout, else the reason it isn't.
-
-    Two separate failure modes, and only checking for the first left the
-    second failing loudly:
-
-    1. NO git. `git ls-files` outside a repository exits 128 with EMPTY
-       stdout. Ignoring the return code turned "git cannot answer" into
-       "nothing is unaccounted for", so the guard printed ok in every
-       installed copy -- exactly where tests/ ships, for users to verify their
-       own install.
-    2. The WRONG git. Installed under a user's own project (`--project`, which
-       install.py documents), git succeeds and enumerates THEIR repo. The
-       guard then failed, naming `references/local-notes.md` -- the file the
-       installer had just created for them on purpose -- as unaccounted for.
-       A false alarm on the verification path is worse than a silent pass.
-
-    So test identity, not availability. This is repo-development machinery; it
-    runs only in the repo.
-    """
-    r = git_run("rev-parse", "--show-toplevel", cwd=ROOT)
-    if r is None:
-        return "git is not installed, so it cannot enumerate the repo"
-    if r.returncode != 0:
-        return "not a git checkout, so git cannot enumerate the repo"
-    top = pathlib.Path(r.stdout.strip()).resolve()
-    if top != ROOT.resolve():
-        return f"this is an install inside a different repository ({top})"
-    return None
-
-
-def git_files(*args):
-    r = git_run("ls-files", *args, cwd=ROOT)
-    return r.stdout.split() if r is not None and r.returncode == 0 else None
-
-
 # Named once. The skip loop used to repeat these as literals, so renaming a
 # check left the skip announcing a name that existed nowhere -- the by-name
 # habit again, introduced in the very commit that deleted a hardcoded count for
@@ -412,7 +504,7 @@ DRIFT_CHECKS = (
     "a second file in docs/audits/ does not break the guard",
 )
 
-not_the_repo = why_not_the_repo()
+not_the_repo = scope_reason
 tracked = git_files() if not not_the_repo else None
 # Untracked-but-not-ignored files count too. git ls-files sees only what is
 # already staged or committed, so a brand-new reference doc stayed invisible to
@@ -477,6 +569,70 @@ check("no exclusion entry carries a date", not dated,
 missing = sorted(rel for rel in installer.PAYLOAD if not (ROOT / rel).is_file())
 check("every PAYLOAD entry exists in the repo", not missing, f"{missing}")
 
+# ── a destination that is not a harness at all: --skills-dir ─────────────────
+# TARGETS is one fixed ~ path, so without this there is no way
+# to install into a throwaway home, a CI job, or a harness TARGETS has never heard
+# of -- which is what the wrapper at the repo root needs in order to put both
+# layers into one harness, and what a proof that a harness reads a directory needs
+# before it can be run anywhere but on the author's machine. --skills-dir DIR puts
+# the skill at DIR/<name> and nothing else in DIR. Mutually exclusive with
+# --project, so passing both cannot end with one of them silently winning.
+with tempfile.TemporaryDirectory() as td:
+    t = pathlib.Path(td)
+    throwaway = t / "my-throwaway-skills"
+    r = run("--skills-dir", str(throwaway))
+    landed = throwaway / SKILL / "SKILL.md"
+    check("--skills-dir installs into DIR/<skill>, not DIR/.claude/skills",
+          r.returncode == 0 and landed.is_file() and not (throwaway / ".claude").exists(),
+          f"exit {r.returncode}; "
+          f"tree={sorted(p.name for p in throwaway.iterdir()) if throwaway.is_dir() else 'absent'}")
+    r = run("--skills-dir", str(t), "--project", str(t))
+    # Exit 2 alone is not the property: argparse also exits 2 for an unknown
+    # argument, so this would pass on an installer that had no --skills-dir at
+    # all. It is the CONFLICT that has to be named.
+    check("--skills-dir and --project together are refused, not silently resolved",
+          r.returncode == 2
+          and "not allowed with" in (r.stdout + r.stderr),
+          f"exit {r.returncode}: "
+          + ((r.stdout + r.stderr).strip().splitlines() or [""])[-1])
+
+# ── every target follows the home the harness itself resolves ────────────────
+# "Claude Code reads ~/.claude/skills" is only checkable against the machine's own
+# home resolution, so this runs the installer in a subprocess with a relocated
+# home: whatever it writes under a fake USERPROFILE is what it would write under
+# the real one. Note what it therefore CANNOT do -- touch the real ~/.claude -- which is why this suite is safe to run. Measured: Path.home() is USERPROFILE on Windows and $HOME
+# elsewhere, so both are set.
+#
+# One app per subprocess, so a failure names the target it is about instead of
+# "the command that named four of them".
+def relocated(app, env_extra):
+    """Install one app with the homes below relocated; report where it landed."""
+    proc = subprocess.run([sys.executable, str(INSTALL), "--app", app],
+                          capture_output=True, text=True, timeout=180,
+                          env=dict(os.environ, **env_extra))
+    return (proc.returncode, proc.stdout + proc.stderr)
+
+
+with tempfile.TemporaryDirectory() as td:
+    fake_home = pathlib.Path(td) / "home"
+    dsh_home = pathlib.Path(td) / "dsh-stock"
+    fake_env = {"USERPROFILE": str(fake_home), "HOME": str(fake_home)}
+    rc, out = relocated("claude", fake_env)
+    claude_md = fake_home / ".claude" / "skills" / SKILL / "SKILL.md"
+    check("--app claude follows a relocated home (USERPROFILE)",
+          rc == 0 and claude_md.is_file(),
+          f"exit {rc}; found={sorted(p.as_posix() for p in fake_home.rglob('SKILL.md'))} {out.strip()[-160:]}")
+    old = fake_home / ".claude" / "skills" / "multi-model-routing"
+    old.mkdir(parents=True)
+    (old / "SKILL.md").write_text("old", encoding="utf-8")
+    rc, out = relocated("claude", fake_env)
+    check("an old multi-model-routing folder is noted, never deleted",
+          rc == 0 and (old / "SKILL.md").is_file() and "remove the old folder by hand" in out,
+          f"exit {rc}; {out.strip()[-200:]}")
+    check("targets are Claude Code only",
+          sorted(installer.TARGETS) == ["claude"] and "agents/openai.yaml" not in installer.PAYLOAD,
+          f"{sorted(installer.TARGETS)}")
+
 # ── install() must prune files left by an older version ──────────────────────
 with tempfile.TemporaryDirectory() as td:
     t = pathlib.Path(td)
@@ -491,6 +647,90 @@ with tempfile.TemporaryDirectory() as td:
     check("pruning never removes local-notes.md", notes.is_file())
     check("pruning preserves local-notes.md content",
           notes.is_file() and "MY MACHINE FACTS" in notes.read_text(encoding="utf-8"))
+
+# ── a PAYLOAD entry missing from the source tree must fail the install ───────
+# Not hypothetical: a merge candidate that held scripts/call_local.sh back printed
+# "MISSING in source, skipped: scripts/call_local.sh", then "Done.", and exited 0.
+# An install missing the skill's main script -- named 5 times in its own SKILL.md --
+# is not a partial success. Runs a COPY of this repo with one PAYLOAD file deleted,
+# so ROOT itself, which the guard above just proved is complete, is never touched.
+#
+# EVERY entry, not just the .sh one. This block used to delete scripts/call_local.sh
+# and nothing else, which asserted a general property -- a missing PAYLOAD entry is a
+# broken install -- by testing one instance of it. The audit that measured it (the
+# handoff's section 3.2) narrowed install.py's `missing.append` back to `.sh` files,
+# kept the suite fully green, and reproduced the original defect verbatim by deleting
+# references/local-backends.md: "MISSING in source, skipped", then "Done.", exit 0.
+# 15 of that release's 18 PAYLOAD entries were unprotected by the test as written.
+# The loop below is driven by install.py's own PAYLOAD, so an entry added tomorrow is
+# covered tomorrow and no entry can be the only one that is checked.
+#
+# The one entry that cannot be deleted from the tree under test is install.py: remove
+# the installer and there is no program left to run. That entry runs from a launcher
+# that execs the shipped installer's own source with __file__ pointing at the gutted
+# tree -- which is the single thing install.py reads to decide what its source is
+# (SRC = Path(__file__).resolve().parent). Every other entry goes through the real
+# file in the real tree, exactly as a user would run it.
+GUTTED_INSTALLER = (
+    "import sys, pathlib\n"
+    "src = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')\n"
+    "here = sys.argv[2]\n"
+    "sys.argv = [here] + sys.argv[3:]\n"
+    "exec(compile(src, here, 'exec'), {'__name__': '__main__', '__file__': here})\n"
+)
+
+
+def broken_install_command(broken_src, *args):
+    """How to run the installer that lives in a gutted source tree."""
+    broken_install = broken_src / "install.py"
+    if broken_install.is_file():
+        return [sys.executable, str(broken_install), *args]
+    return [sys.executable, "-c", GUTTED_INSTALLER, str(ROOT / "install.py"),
+            str(broken_install), *args]
+
+
+def missed_why(rc, out, rel, extra=""):
+    """The rule each gutted tree must satisfy, as a list of what it broke."""
+    bad = []
+    if rc == 0:
+        bad.append(f"exit {rc}, so it claimed success")
+    if f"MISSING in source, skipped: {rel}" not in out:
+        bad.append(f"it never named {rel} as missing in source")
+    if "Done." in out:
+        bad.append("a failed install printed Done.")
+    if extra:
+        bad.append(extra)
+    return "; ".join(bad)
+
+
+with tempfile.TemporaryDirectory() as td:
+    for rel in installer.PAYLOAD:
+        src = pathlib.Path(td) / ("src-" + rel.replace("/", "_").replace(".", "_"))
+        shutil.copytree(ROOT, src, ignore=shutil.ignore_patterns("__pycache__", ".git"))
+        (src / rel).unlink()
+
+        target = pathlib.Path(td) / (src.name + "-target")
+        r = subprocess.run(broken_install_command(src, "--project", str(target)),
+                           capture_output=True, text=True, timeout=180)
+        why = missed_why(r.returncode, r.stdout, rel)
+        check(f"{rel}: a missing PAYLOAD entry fails the install",
+              not why, why or f"exit {r.returncode}")
+
+        # --list must refuse the same way: it exists to catch exactly this before a
+        # real install does, and it shares install()'s `missing` with the real path,
+        # so it is the same claim one flag over and gets the same per-entry loop.
+        # Its target is a path nothing has written yet -- the real run above legitimately
+        # leaves a partial copy behind before it reports the gap, so reusing that path
+        # would fail this check for the real run's reason instead of --list's.
+        target2 = pathlib.Path(td) / (src.name + "-list-target")
+        r2 = subprocess.run(broken_install_command(src, "--project", str(target2), "--list"),
+                            capture_output=True, text=True, timeout=180)
+        why2 = missed_why(r2.returncode, r2.stdout, rel,
+                          "" if not target2.exists() else
+                          f"--list created {target2}; a dry run must change nothing")
+        check(f"{rel}: --list refuses the same way and changes nothing",
+              not why2, why2 or f"exit {r2.returncode}")
+        shutil.rmtree(src, ignore_errors=True)
 
 # ── SKILL.md's frontmatter must respect claude.ai's own upload limits ────────
 # Not hypothetical: the description grew past 1024 chars when OpenCode Zen was

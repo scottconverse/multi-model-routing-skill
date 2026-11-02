@@ -1,0 +1,11 @@
+{
+  "name": "claude-model-routing-1024",
+  "description": "Claude Code skill: route batch and mechanical work to cheaper models and backends available on the machine -- local engines, OpenCode Zen and other reachable models -- cheapest meter first, with output never shipped unreviewed.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Scott Converse"
+  },
+  "homepage": "https://scottconverse.github.io/multi-model-routing-skill/",
+  "repository": "https://github.com/scottconverse/multi-model-routing-skill",
+  "license": "MIT"
+}

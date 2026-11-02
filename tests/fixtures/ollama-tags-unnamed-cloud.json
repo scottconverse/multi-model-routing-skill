@@ -1,0 +1,24 @@
+{
+  "_note": "DERIVED from ollama-tags.json, not a capture. One entry with a remote_host and a name containing neither 'cloud' nor a cloud suffix: the reverse trap. A resolver keyed on the NAME would put this on the free local tier and bill Scott for the call.",
+  "models": [
+    {
+      "name": "quiet-remote:latest",
+      "model": "quiet-remote:latest",
+      "remote_model": "quiet-remote:latest",
+      "remote_host": "https://ollama.com",
+      "modified_at": "2026-09-16T15:46:52.318268-06:00",
+      "size": 310,
+      "digest": "2222222222222222222222222222222222222222222222222222222222222222",
+      "details": {
+        "parameter_size": "7B",
+        "quantization_level": "Q4_K_M",
+        "context_length": 32768,
+        "embedding_length": 4096
+      },
+      "capabilities": [
+        "completion",
+        "tools"
+      ]
+    }
+  ]
+}
