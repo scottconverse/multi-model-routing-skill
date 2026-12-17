@@ -4,7 +4,7 @@
 [Manual](./docs/MANUAL.md) · [SKILL.md](./SKILL.md) ·
 [Changelog](./CHANGELOG.md)**
 
-**Version: v0.3.6**
+**Version: v0.3.10**
 
 A [Claude Code](https://claude.com/claude-code) / Claude Cowork / Antigravity
 skill that routes batch and mechanical work across whatever model backends are

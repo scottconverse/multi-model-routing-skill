@@ -1,6 +1,6 @@
 # multi-model-routing — Manual
 
-**Version: v0.3.6**
+**Version: v0.3.10**
 
 A skill that teaches a coding agent to send bulk, mechanical work to the
 cheapest backend that can actually do it — the free LLMs already on your
